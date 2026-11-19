@@ -9,7 +9,14 @@ remounts the composer, so an in-flight result cannot populate another conversati
 
 ## Local enablement
 
-Manually add these server-only values to the existing private .env.local:
+Gemini is the recommended local provider. Manually configure these server-only
+values in the existing private .env.local (do not change database/auth settings):
+
+- HELPPILOT_AI_PROVIDER=gemini
+- HELPPILOT_GEMINI_API_KEY: enter your Google AI Studio API key privately
+- HELPPILOT_GEMINI_MODEL=gemini-3.5-flash-lite
+
+OpenAI remains an explicit optional alternative, using the unchanged settings:
 
 - HELPPILOT_AI_PROVIDER=openai
 - HELPPILOT_AI_API_KEY: your OpenAI project key
@@ -21,11 +28,11 @@ No private environment file was changed by this implementation.
 
 Restart your existing dedicated loopback launcher (npm.cmd run demo:local) after
 configuration. Sign in and open an existing conversation at /app/inbox. Recent
-saved messages will be sent to OpenAI when you click Suggest reply; unsent text
+saved messages will be sent to the selected provider when you click Suggest reply; unsent text
 is not transmitted. Test only with approved synthetic data first. Live provider
 availability/account limits have not been tested; automated tests use mocks.
 
-The adapter uses the fixed HTTPS OpenAI Responses endpoint, store:false,
+The OpenAI adapter uses the fixed HTTPS OpenAI Responses endpoint, store:false,
 max_output_tokens:400, no tools or automatic retries, a 12-second abort signal,
 a 64-KiB response limit and a 2,000-character draft limit. API documentation:
 https://developers.openai.com/api/reference/resources/responses/methods/create
@@ -181,3 +188,153 @@ Until then, do not repeatedly click Suggest reply or add fallback models/retries
 Existing authentication, tenant isolation, human approval and guest/local safety
 gates remain unchanged. Database resources, fixtures and credentials were not
 modified.
+
+## Gemini local adapter (2026-11-20)
+
+The adapter uses Google's official generateContent REST endpoint on
+https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent.
+The server supplies x-goog-api-key in the request header, never in a URL. No new
+SDK/package is installed. The existing OpenAI request path is preserved. Provider
+selection is explicit: no automatic provider switching, fallback, retry or model
+substitution. Missing/invalid selected-provider settings disable suggestions even
+if the other provider is configured. The tracked .env.example contains placeholders
+only and recommends Gemini; no private configuration is edited by this change.
+
+The suggested model, gemini-3.5-flash-lite, is currently documented as supported
+with text output and free-tier input/output pricing. Its default thinking is
+minimal; this request does not ask for thought summaries. Check current model
+access and eligibility in your AI Studio project before a separately authorized
+live test. Free tier is not unlimited or a guarantee of availability: per-project
+RPM, TPM and RPD quotas apply; limits vary by project/model and may change.
+Some projects require verification. A billing-enabled project's paid usage can
+incur charges; do not enable billing or assume this code enforces a free plan.
+
+Google's free-tier pricing page states content may be used to improve products.
+Use only synthetic messages for this local test; no real customer data is
+approved. The adapter does not create provider chat sessions or explicit caches,
+but this is not a zero-retention claim. There is no Gemini store:false parameter
+in this request; OpenAI's existing store:false is unchanged.
+
+Requests retain the existing bounded subject and latest 12 messages (1,000
+characters each), 12-second timeout, 64-KiB response cap and 400-output-token
+budget. Only one STOP-finished model candidate's plain text is returned; thought
+parts/signatures are never included in the draft. Blocks, partial output, tool/
+media parts, malformed responses, oversized/empty drafts and key echoes fail
+closed. Thinking can consume output budget; token-limit failures do not trigger
+a larger-budget retry. Errors use fixed categories and allowlisted public status
+identifiers only; raw responses/messages/details never reach logs or clients.
+HTTP 429/RESOURCE_EXHAUSTED is RATE_OR_QUOTA_LIMITED, because the code alone
+cannot distinguish a short rate limit from daily quota exhaustion. Do not infer
+billing status from that response or rotate keys; inspect your project's quota
+privately. There are no changes to authorization, tenant scope, in-memory limits,
+post-generation revalidation or explicit human approval before Send reply.
+The composer names the configured AI provider generically rather than claiming
+that all requests go to OpenAI.
+
+### One future local synthetic-only test (not executed)
+
+1. Obtain an eligible Gemini API key privately in Google AI Studio. In your local
+   editor, set the three Gemini variables above in .env.local. Never paste the key
+   into chat, shell arguments, URLs, logs, screenshots or Git. Do not prefix it
+   with NEXT_PUBLIC_. Keep the existing OpenAI settings if desired; provider=gemini
+   selects only the Gemini key. Do not configure these values in Vercel.
+2. Restart the existing verified loopback launcher with npm.cmd run demo:local.
+   Use http://127.0.0.1:3100/sign-in and your existing synthetic agent account.
+   No new fixtures, credentials or database permissions are needed.
+3. Open an existing synthetic conversation in /app/inbox. Verify every saved
+   message contains synthetic data; if uncertain, stop. Obtain separate explicit
+   authorization for one live Gemini request before an agent performs it.
+4. Click Suggest reply once. It transfers recent saved context to Google. Check
+   that a separate editable draft appears. Use draft only copies it to the
+   composer; do not click Send reply for this smoke check. Discard and refresh:
+   no message should have been created or changed. Stop on failure without retry.
+
+Production/preview authentication and guest-chat gates stay disabled. Nothing
+here enables the hosted showcase, deploys code, configures remote variables or
+sends a live Gemini/OpenAI request. All new automated coverage uses fake keys,
+synthetic context and an injected mocked fetch transport.
+
+Official references checked on 2026-11-20:
+- https://aistudio.google.com/docs/models/gemini-3.5-flash-lite
+- https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite
+- https://aistudio.google.com/docs/deprecations
+- https://aistudio.google.com/api-reference/generate-content
+- https://aistudio.google.com/docs/thinking
+- https://aistudio.google.com/docs/rate-limits
+
+Offline validation: PASS 23 reply-assistant tests (including all existing OpenAI
+tests), 4 support UI tests, 16 support-service tests, 35 guest-chat tests, standalone
+TypeScript, ESLint, production build and all 22 disabled production HTTP checks.
+The build/gate checks used empty backend/AI/local-demo settings. No live Gemini
+or OpenAI requests, database operations, credential changes, Vercel configuration
+changes, deployment, commits or pushes were performed.
+
+## Opaque Gemini key validation correction
+
+The original adapter assumed an alphanumeric/underscore/hyphen key format.
+Google documents the x-goog-api-key header but does not specify that alphabet
+or the adapter's minimum length. The saved local value passed boolean-only
+whitespace, control, quote, copied-assignment and placeholder checks, but the
+guessed character guard rejected it. No key value, substring, length, hash or
+position was reported.
+
+The guard now accepts an opaque nonempty visible-ASCII header value with an
+8-KiB application safety cap; it rejects whitespace/control/non-ASCII bytes,
+surrounding quotes, copied variable/header prefixes and obvious placeholders.
+These are local configuration/safety checks, not claims about Google key syntax.
+No trimming, normalization, credential replacement or environment writes occur.
+Provider validity remains unverified until a separately authorized live request.
+Synthetic regressions preserve punctuation verbatim and reject malformed inputs
+before transport. OpenAI and authorization/send behavior remain unchanged.
+Reference: https://aistudio.google.com/docs/api-key and
+https://aistudio.google.com/api-reference#authentication
+
+## Bounded suggestion execution and safe stages
+
+Each Server Action now starts one 20-second execution budget before origin,
+authorization, context lookup, provider work and revalidation. Every awaited
+stage races the same deadline and checks expiry before proceeding; an expired
+operation cannot continue to a provider call or return a draft. Both adapters
+combine the execution cancellation signal with their existing 12-second network
+abort signal. Provider requests never retry or switch providers automatically.
+
+The composer has an independent 25-second attempt timeout and its own busy
+state. A timeout clears loading and displays a manual retry message; late results
+cannot overwrite that state. Unmount cancels acceptance and clears the timer.
+The result deadline is checked even if the timer callback is delayed. Manual
+Send remains the only message write; no draft persistence was introduced.
+
+The existing Server Action transport does not expose a reliable client-disconnect
+AbortSignal here. Client cancellation therefore discards the result locally;
+it cannot guarantee immediate server/provider cancellation on disconnect. Server
+work still expires at its independent deadline. Prisma operations do not accept
+this cancellation signal and may finish in the background; their late values are
+ignored and cannot start the next stage. A deadline bounds asynchronous waiting,
+not a blocked JavaScript event loop, network billing, or underlying SQL execution.
+No new HTTP endpoint or cancellation framework was introduced.
+
+AI_REPLY_STAGE logs use a server-generated random correlation identifier unrelated
+to account/workspace/conversation identity. Fixed stages: ACTION_ENTRY,
+PROVIDER_START, PROVIDER_COMPLETION and ACTION_COMPLETION. Metadata contains
+only fixed outcome, coarse elapsed bucket and NONE/TIMEOUT/REJECTED category.
+Existing allowlisted AI_REPLY_FAILURE status/code diagnostics remain intact.
+No request headers, cookies, credentials, content or provider bodies are logged.
+Missing PROVIDER_START means provider invocation has not been recorded; presence
+of PROVIDER_START alone does not prove Google received a request.
+
+The previous live browser attempt remains unproven: its marker preceded the
+click, no network lifecycle records were captured, and the browser discarded
+failure details. No further live request was performed for this fix. A separately
+authorized synthetic-only UI test should confirm hydration and observe pending
+state plus safe HTTP lifecycle metadata (no bodies/headers/cookies), then use the
+new stage correlation. Never replay the consumed attempt automatically.
+
+Browser offline/pagehide events cancel local draft acceptance and clear busy
+state; they do not signal provider cancellation across the Server Action transport.
+Timers and expiry checks remain necessary because browsers cannot reliably detect
+every connection interruption.
+
+Final bounded-execution validation includes 29 provider/service tests, 7 composer/
+client-attempt tests, 16 support tests and 35 guest-security tests. Additional
+production checks, TypeScript and lint are run before the milestone commit.
+No live provider request or browser generation click is part of validation.

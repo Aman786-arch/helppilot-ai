@@ -16,7 +16,8 @@ test("history renders agent/customer/system attribution and escapes untrusted co
 const composerDir=resolve("artifacts/support-ui-tests/composer");mkdirSync(composerDir,{recursive:true});
 writeFileSync(resolve(composerDir,"actions.mjs"),'export const newConversation=async()=>({});export const sendReply=async()=>({});export const changeStatus=async()=>({});export const suggestReply=async()=>{throw Error("NO_PROVIDER_IN_UI_TEST")};');
 writeFileSync(resolve(composerDir,"validation.mjs"),ts.transpileModule(readFileSync("lib/support-validation.ts","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);
-writeFileSync(resolve(composerDir,"forms.mjs"),ts.transpileModule(readFileSync("components/support/support-forms.tsx","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText.replaceAll('"@/app/app/inbox/actions"','"./actions.mjs"').replaceAll('"@/lib/support-validation"','"./validation.mjs"'));
+writeFileSync(resolve(composerDir,"request.mjs"),ts.transpileModule(readFileSync("lib/reply-suggestion-request.ts","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);
+writeFileSync(resolve(composerDir,"forms.mjs"),ts.transpileModule(readFileSync("components/support/support-forms.tsx","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText.replaceAll('"@/app/app/inbox/actions"','"./actions.mjs"').replaceAll('"@/lib/support-validation"','"./validation.mjs"').replaceAll('"@/lib/reply-suggestion-request"','"./request.mjs"'));
 const {AgentReplyForm}=await import(pathToFileURL(resolve(composerDir,"forms.mjs")).href);
 test("AI composer is clearly disabled without a provider and preserves explicit send",()=>{
  const html=renderToStaticMarkup(React.createElement(AgentReplyForm,{workspaceId:"offline-workspace",conversationId:"offline-conversation"}));
@@ -26,6 +27,21 @@ test("AI composer is clearly disabled without a provider and preserves explicit 
 test("configured composer offers a non-submit suggestion action and discloses external context use",()=>{
  const html=renderToStaticMarkup(React.createElement(AgentReplyForm,{workspaceId:"offline-workspace",conversationId:"offline-conversation",suggestionsEnabled:true}));
  const button=html.match(/<button type="button"[^>]*>Suggest reply<\/button>/)?.[0];
- assert.ok(button);assert.ok(!button.includes("disabled"));assert.match(html,/Recent saved messages are sent to OpenAI/);assert.match(html,/Review every suggestion before sending/);
+ assert.ok(button);assert.ok(!button.includes("disabled"));assert.match(html,/Recent saved messages are sent to your configured AI provider/);assert.match(html,/Review every suggestion before sending/);
  assert.ok(html.indexOf("Send reply")<html.indexOf("Suggest reply"));
+});
+const {requestReplyDraft}=await import(pathToFileURL(resolve(composerDir,"request.mjs")).href);
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+test("client deadline settles pending requests and ignores late draft results",async()=>{
+ let resolve;const results=[];let calls=0;requestReplyDraft(()=>{calls++;return new Promise(r=>{resolve=r})},r=>results.push(r),10);
+ await pause(25);assert.equal(calls,1);assert.equal(results.length,1);assert.match(results[0].error,/timed out/);resolve({draft:"late"});await pause(5);assert.equal(results.length,1);
+});
+test("client success rejection and unmount cancellation settle safely without retry",async()=>{
+ const success=[];requestReplyDraft(async()=>({draft:"Synthetic draft"}),r=>success.push(r),50);await pause(5);assert.deepEqual(success,[{draft:"Synthetic draft"}]);
+ const errors=[];requestReplyDraft(async()=>{throw Error("PRIVATE_FAILURE")},r=>errors.push(r),50);await pause(5);assert.equal(errors.length,1);assert.ok(!JSON.stringify(errors).includes("PRIVATE"));
+ let resolve;const cancelled=[];const cancel=requestReplyDraft(()=>new Promise(r=>{resolve=r}),r=>cancelled.push(r),10);await pause(1);cancel();resolve({draft:"late"});await pause(20);assert.deepEqual(cancelled,[]);
+});
+
+test("cancelled old attempt cannot overwrite a newer accepted draft",async()=>{
+ let finish;const results=[];const cancel=requestReplyDraft(()=>new Promise(r=>{finish=r}),r=>results.push(r),100);cancel();requestReplyDraft(async()=>({draft:"New synthetic draft"}),r=>results.push(r),100);finish({draft:"Old late draft"});await pause(5);assert.deepEqual(results,[{draft:"New synthetic draft"}]);
 });

@@ -2,6 +2,7 @@ import "server-only";
 import { isUuid, AccessDeniedError } from "../auth/policy";
 import type { ReplyContext, ReplySuggestion } from "../../reply-assistant";
 import { AI_UNAVAILABLE, ReplyProviderError, type ReplyProvider } from "./provider";
+import { suggestionExecution, SuggestionDeadlineError, type SuggestionExecution } from "./execution";
 class SuggestionLimited extends Error {}
 export function createSuggestionLimiter(now = Date.now) {
   const buckets = new Map<string, { count: number; until: number }>();
@@ -36,25 +37,31 @@ export function createReplyAssistant(dependencies: {
   provider: ReplyProvider | null;
   limiter: ReturnType<typeof createSuggestionLimiter>;
 }) {
-  return { async suggest(workspace: string, conversation: string): Promise<ReplySuggestion> {
+  return { async suggest(workspace: string, conversation: string, execution?: SuggestionExecution): Promise<ReplySuggestion> {
+    const clock = execution ?? suggestionExecution();
     let release: (() => void) | undefined;
     let stage = "AUTHENTICATION";
     try {
       if (typeof workspace !== "string" || typeof conversation !== "string" || !isUuid(workspace) || !isUuid(conversation)) throw new AccessDeniedError();
-      const actor = await dependencies.authenticate(); if (!actor || !isUuid(actor.id)) throw new AccessDeniedError();
+      const actor = await clock.run(() => dependencies.authenticate()); if (!actor || !isUuid(actor.id)) throw new AccessDeniedError();
       if (!dependencies.provider) return { error: AI_UNAVAILABLE };
       release = dependencies.limiter.reserve(actor.id, workspace);
       stage = "CONTEXT_READ";
-      const context = boundedContext(await dependencies.loadContext(workspace, conversation));
+      const context = boundedContext(await clock.run(() => dependencies.loadContext(workspace, conversation)));
       stage = "PROVIDER_REQUEST";
-      const draft = validDraft(await dependencies.provider.suggest(context));
+      clock.mark("PROVIDER_START", "STARTED");
+      let draft: string;
+      try { draft = validDraft(await clock.run(() => dependencies.provider!.suggest(context, clock.signal))); clock.mark("PROVIDER_COMPLETION", "SUCCEEDED"); }
+      catch (error) { clock.mark("PROVIDER_COMPLETION", error instanceof SuggestionDeadlineError ? "TIMED_OUT" : "FAILED", error instanceof SuggestionDeadlineError ? "TIMEOUT" : "REJECTED"); throw error; }
       // Recheck session, membership, status and context after the network request.
       stage = "REVALIDATION";
-      if ((await dependencies.authenticate()).id !== actor.id) throw new AccessDeniedError();
-      const current = boundedContext(await dependencies.loadContext(workspace, conversation));
+      if ((await clock.run(() => dependencies.authenticate())).id !== actor.id) throw new AccessDeniedError();
+      const current = boundedContext(await clock.run(() => dependencies.loadContext(workspace, conversation)));
       if (JSON.stringify(current) !== JSON.stringify(context)) return { error: "This conversation changed. Request a fresh suggestion." };
+      clock.check();
       return { draft };
     } catch (error) {
+      if (error instanceof SuggestionDeadlineError) return { error: "The suggestion timed out. Please try again when ready." };
       if (error instanceof SuggestionLimited) return { error: "AI suggestions are busy or rate limited. Please wait a minute." };
       if (error instanceof AccessDeniedError) return { error: "Suggestions are unavailable for this conversation. Refresh and check your workspace access." };
       const diagnostic = error instanceof ReplyProviderError
@@ -62,6 +69,6 @@ export function createReplyAssistant(dependencies: {
         : { stage, category: "APPLICATION_FAILURE", httpStatus: null, providerCode: null };
       console.warn("AI_REPLY_FAILURE", diagnostic); // Fixed categories/statuses only. Never log the exception.
       return { error: "Unable to suggest a reply. Please try again later." };
-    } finally { release?.(); }
+    } finally { release?.(); if (!execution) clock.close(); }
   } };
 }

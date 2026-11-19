@@ -1,5 +1,6 @@
 "use client";
-import { useActionState, useRef, useState, useTransition } from "react";
+import { requestReplyDraft } from "@/lib/reply-suggestion-request";
+import { useActionState, useRef, useState, useEffect, startTransition } from "react";
 import { newConversation, sendReply, changeStatus, suggestReply } from "@/app/app/inbox/actions";
 import type { ReplySuggestion } from "@/lib/reply-assistant";
 import { supportStatuses, type SupportFormState, type SupportStatus } from "@/lib/support-validation";
@@ -22,17 +23,25 @@ export function NewConversationForm({ workspaceId, customers, canCreateCustomer 
 export function AgentReplyForm({ workspaceId, conversationId, suggestionsEnabled = false }: { workspaceId: string; conversationId: string; suggestionsEnabled?: boolean }) {
   const [content, setContent] = useState("");
   const [suggestion, setSuggestion] = useState<ReplySuggestion>({});
-  const [suggesting, startSuggestion] = useTransition();
+  const [suggesting, setSuggesting] = useState(false);
+  const attempt = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const disconnect = () => { attempt.current?.(); setSuggesting(false); setSuggestion({ error: "The connection was interrupted. Please try again when ready." }); };
+    const leave = () => { attempt.current?.(); setSuggesting(false); };
+    window.addEventListener("offline", disconnect); window.addEventListener("pagehide", leave);
+    return () => { attempt.current?.(); window.removeEventListener("offline", disconnect); window.removeEventListener("pagehide", leave); };
+  }, []);
   const reply = useRef<HTMLTextAreaElement>(null);
   const [state, action, pending] = useActionState(async (previous: SupportFormState, form: FormData) => {
     const result = await sendReply(workspaceId, conversationId, previous, form);
     if (result.success) { setContent(""); setSuggestion({}); } return result;
   }, {});
   function suggest() {
-    setSuggestion({});
-    startSuggestion(async () => {
-      try { setSuggestion(await suggestReply(workspaceId, conversationId)); }
-      catch { setSuggestion({ error: "Unable to suggest a reply. Please try again later." }); }
+    if (suggesting) return;
+    attempt.current?.();
+    setSuggestion({}); setSuggesting(true);
+    startTransition(() => {
+      attempt.current = requestReplyDraft(() => suggestReply(workspaceId, conversationId), result => { setSuggestion(result); setSuggesting(false); });
     });
   }
   return <form action={action} className="account-form support-composer" aria-busy={pending || suggesting}>
@@ -42,7 +51,7 @@ export function AgentReplyForm({ workspaceId, conversationId, suggestionsEnabled
     <div className="support-composer-bottom"><p id="reply-delivery" className="account-hint">Saved to this workspace only when you send. Email notifications are not connected.</p><button className="button button-primary" disabled={pending || suggesting || !content.trim()}>{pending ? "Sending…" : "Send reply"}</button></div>
     <section aria-label="AI reply assistant">
       <button type="button" className="button button-outline" onClick={suggest} disabled={!suggestionsEnabled || suggesting || pending} aria-describedby="reply-ai-info">{suggesting ? "Suggesting…" : "Suggest reply"}</button>
-      <p id="reply-ai-info" className="account-hint">{suggestionsEnabled ? "Recent saved messages are sent to OpenAI to draft a reply. Review every suggestion before sending." : "AI suggestions are unavailable. Ask your administrator to configure the server provider."}</p>
+      <p id="reply-ai-info" className="account-hint">{suggestionsEnabled ? "Recent saved messages are sent to your configured AI provider to draft a reply. Review every suggestion before sending." : "AI suggestions are unavailable. Ask your administrator to configure the server provider."}</p>
       {suggesting && <p role="status" className="account-hint">Preparing a draft. Your current reply stays unchanged.</p>}
       {suggestion.error && <p role="alert" className="account-error">{suggestion.error}</p>}
       {suggestion.draft !== undefined && <div>

@@ -1,4 +1,5 @@
 "use server";
+import { suggestionExecution, SuggestionDeadlineError } from "@/lib/server/reply-assistant/execution";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -44,12 +45,18 @@ export async function changeStatus(workspaceId: string, id: string, _previous: S
 
 /** A draft-only action: no message mutation or revalidation is performed. */
 export async function suggestReply(workspaceId: string, id: string): Promise<import("@/lib/reply-assistant").ReplySuggestion> {
+  const clock = suggestionExecution();
+  let outcome: "SUCCEEDED" | "FAILED" | "TIMED_OUT" = "FAILED";
+  clock.mark("ACTION_ENTRY", "STARTED");
   try {
-    if (!trustedOrigin((await headers()).get("origin"), authConfiguration().baseURL)) return { error: "This request could not be verified. Reload and try again." };
-    const { replyAssistant } = await import("@/lib/server/reply-assistant");
-    return await replyAssistant().suggest(workspaceId, id);
-  } catch {
+    if (!trustedOrigin((await clock.run(() => headers())).get("origin"), authConfiguration().baseURL)) return { error: "This request could not be verified. Reload and try again." };
+    const { replyAssistant } = await clock.run(() => import("@/lib/server/reply-assistant"));
+    const result = await clock.run(() => replyAssistant().suggest(workspaceId, id, clock));
+    clock.check(); outcome = result.draft !== undefined ? "SUCCEEDED" : "FAILED";
+    return result;
+  } catch (error) {
+    if (error instanceof SuggestionDeadlineError) { outcome = "TIMED_OUT"; return { error: "The suggestion timed out. Please try again when ready." }; }
     console.warn("AI_REPLY_FAILURE", { stage: "ACTION_SETUP", category: "APPLICATION_FAILURE", httpStatus: null, providerCode: null });
     return { error: "Unable to suggest a reply. Please try again later." };
-  }
+  } finally { clock.mark("ACTION_COMPLETION", outcome, outcome === "TIMED_OUT" ? "TIMEOUT" : outcome === "FAILED" ? "REJECTED" : "NONE"); clock.close(); }
 }

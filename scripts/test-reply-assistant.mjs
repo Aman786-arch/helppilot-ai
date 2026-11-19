@@ -5,7 +5,7 @@ import {dirname,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import ts from "typescript";
 const output=resolve("artifacts/reply-assistant-tests");
-for(const file of ["lib/server/auth/policy.ts","lib/server/reply-assistant/provider.ts","lib/server/reply-assistant/service.ts"]){
+for(const file of ["lib/server/auth/policy.ts","lib/server/reply-assistant/execution.ts","lib/server/reply-assistant/provider.ts","lib/server/reply-assistant/service.ts"]){
  const destination=resolve(output,file.replace(/\.ts$/,".mjs"));mkdirSync(dirname(destination),{recursive:true});
  writeFileSync(destination,ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/(from\s*["'])(\.[^"']+)(["'])/g,"$1$2.mjs$3"));
 }
@@ -147,4 +147,87 @@ test("timeout network and output token budget failures retain only safe diagnost
   assert.deepEqual(seen.at(-1),{stage:"PROVIDER_REQUEST",category,httpStatus:status,providerCode:null});
  }
  assert.ok(!JSON.stringify(seen).includes("PRIVATE"));
+});
+const geminiEnv={HELPPILOT_AI_PROVIDER:"gemini",HELPPILOT_GEMINI_API_KEY:"FAKE_GEMINI_OFFLINE_KEY_ONLY",HELPPILOT_GEMINI_MODEL:"gemini-3.5-flash-lite"};
+function geminiResponse(parts=[{text:"Could you share your order number?"}], finishReason="STOP"){return Response.json({candidates:[{finishReason,content:{role:"model",parts}}]});}
+test("Gemini requires its own explicit valid configuration and never falls back to OpenAI",()=>{
+ let calls=0;const transport=async()=>{calls++;throw Error("NETWORK_FORBIDDEN")};
+ for(const change of [{HELPPILOT_GEMINI_API_KEY:""},{HELPPILOT_GEMINI_API_KEY:"invalid key with whitespace"},{HELPPILOT_GEMINI_MODEL:""},{HELPPILOT_GEMINI_MODEL:"../model?key=private"},{HELPPILOT_GEMINI_MODEL:"gemini-model#private"}])assert.equal(replyProvider({...env,...geminiEnv,...change},transport),null);
+ assert.equal(calls,0);assert.ok(replyProvider(geminiEnv,transport));
+});
+test("Gemini uses official fixed HTTPS endpoint, header-only key and bounded untrusted context",async()=>{
+ let captured;const provider=replyProvider({...env,...geminiEnv},async(url,init)=>{captured={url,init};return geminiResponse()});
+ const ctx={...context(),subject:"s".repeat(300),email:"PRIVATE_EMAIL",token:"PRIVATE_TOKEN",messages:Array.from({length:15},(_,i)=>({id:String(i),senderType:"CUSTOMER",content:"x".repeat(1500)}))};
+ assert.ok((await fixture({provider,loadContext:async()=>ctx}).service.suggest(W,C)).draft);
+ assert.equal(captured.url,"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent");assert.ok(!captured.url.includes(geminiEnv.HELPPILOT_GEMINI_API_KEY));
+ assert.equal(captured.init.headers["x-goog-api-key"],geminiEnv.HELPPILOT_GEMINI_API_KEY);assert.equal(captured.init.headers.Authorization,undefined);
+ assert.equal(captured.init.redirect,"error");assert.equal(captured.init.cache,"no-store");assert.ok(captured.init.signal instanceof AbortSignal);
+ const body=JSON.parse(captured.init.body),input=JSON.parse(body.contents[0].parts[0].text).untrusted_conversation;
+ assert.match(body.systemInstruction.parts[0].text,/untrusted/);assert.deepEqual(body.generationConfig,{candidateCount:1,maxOutputTokens:400,responseMimeType:"text/plain"});assert.equal(body.tools,undefined);assert.equal(body.cachedContent,undefined);
+ assert.equal(input.subject.length,240);assert.equal(input.messages.length,12);assert.ok(input.messages.every(m=>m.text.length===1000));
+ for(const secret of ["PRIVATE_EMAIL","PRIVATE_TOKEN",env.HELPPILOT_AI_API_KEY,geminiEnv.HELPPILOT_GEMINI_API_KEY])assert.ok(!captured.init.body.includes(secret));assert.ok(!captured.init.body.includes('"id"'));
+});
+test("Gemini drafts omit thoughts/signatures, stay editable-only and revalidate access",async()=>{
+ let calls=0;const provider=replyProvider(geminiEnv,async()=>{calls++;return geminiResponse([{text:"PRIVATE_REASONING",thought:true,thoughtSignature:"PRIVATE_SIGNATURE"},{text:" Thanks for reaching out."},{text:"Could you share your order number? "}])});
+ const original=context();const f=fixture({provider});assert.deepEqual(await f.service.suggest(W,C),{draft:"Thanks for reaching out.\nCould you share your order number?"});assert.deepEqual(context(),original);assert.equal(f.counts().auths,2);assert.equal(f.counts().loads,2);
+ for(const overrides of [{authenticate:async()=>{throw new AccessDeniedError()}},{loadContext:async()=>{throw new AccessDeniedError()}}]){const prior=calls;assert.ok((await fixture({provider,...overrides}).service.suggest(W,C)).error);assert.equal(calls,prior);}
+ let loads=0;const changed=await fixture({provider,loadContext:async()=>({...context(),subject:++loads===1?"Before":"After"})}).service.suggest(W,C);assert.equal(changed.draft,undefined);assert.match(changed.error,/changed/);
+});
+test("Gemini rejects blocked incomplete malformed non-text and credential-echo output",async t=>{
+ t.mock.method(console,"warn",()=>{});
+ const payloads=[{promptFeedback:{blockReason:"SAFETY"}},{candidates:[]},{candidates:[{},{}]},null];
+ for(const payload of payloads)assert.ok((await fixture({provider:replyProvider(geminiEnv,async()=>Response.json(payload))}).service.suggest(W,C)).error);
+ for(const [parts,reason]of [[[{text:"partial"}],"MAX_TOKENS"],[[{text:"blocked"}],"SAFETY"],[[{text:"unknown"}],"UNKNOWN"],[[{functionCall:{name:"private"}}],"STOP"],[[{text:"fake",functionCall:{name:"private"}}],"STOP"],[[{text:"private",thought:"true"}],"STOP"],[[{text:"only thought",thought:true}],"STOP"],[[{text:""}],"STOP"],[[{text:"bad\0text"}],"STOP"],[[{text:"x".repeat(2001)}],"STOP"],[[{text:geminiEnv.HELPPILOT_GEMINI_API_KEY}],"STOP"]]){
+  let calls=0;const result=await fixture({provider:replyProvider(geminiEnv,async()=>{calls++;return geminiResponse(parts,reason)})}).service.suggest(W,C);assert.ok(result.error);assert.equal(result.draft,undefined);assert.equal(calls,1);
+ }
+});
+test("Gemini errors retain only safe allowlisted diagnostics and do not retry",async t=>{
+ const seen=[];t.mock.method(console,"warn",(_label,data)=>seen.push(data));
+ for(const [status,code,category]of [[400,"INVALID_ARGUMENT","REQUEST_REJECTED"],[401,"UNAUTHENTICATED","AUTHENTICATION_REJECTED"],[403,"PERMISSION_DENIED","ACCESS_DENIED"],[404,"NOT_FOUND","MODEL_UNAVAILABLE"],[429,"RESOURCE_EXHAUSTED","RATE_OR_QUOTA_LIMITED"],[503,"UNAVAILABLE","PROVIDER_UNAVAILABLE"],[504,"DEADLINE_EXCEEDED","TIMEOUT"],[429,"PRIVATE_UNKNOWN_CODE","RATE_OR_QUOTA_LIMITED"]]){
+  let calls=0;const provider=replyProvider(geminiEnv,async()=>{calls++;return Response.json({error:{status:code,message:"PRIVATE_BODY "+geminiEnv.HELPPILOT_GEMINI_API_KEY,details:[{private:"PRIVATE_DETAILS"}]}},{status})});
+  const result=await fixture({provider}).service.suggest(W,C);assert.ok(result.error);assert.equal(result.draft,undefined);assert.equal(calls,1);assert.deepEqual(seen.at(-1),{stage:"PROVIDER_REQUEST",category,httpStatus:status,providerCode:code==="PRIVATE_UNKNOWN_CODE"?null:code});
+ }
+ const logs=JSON.stringify(seen);for(const secret of [geminiEnv.HELPPILOT_GEMINI_API_KEY,"PRIVATE_BODY","PRIVATE_DETAILS","PRIVATE_UNKNOWN_CODE"])assert.ok(!logs.includes(secret));
+});
+test("Gemini transport timeouts malformed and oversized responses fail safely without retry",async t=>{
+ const seen=[];t.mock.method(console,"warn",(_label,data)=>seen.push(data));
+ for(const [make,category]of [[()=>{throw new DOMException("PRIVATE_TIMEOUT","TimeoutError")},"TIMEOUT"],[()=>{throw Error("PRIVATE_NETWORK")},"NETWORK_FAILURE"],[()=>new Response("PRIVATE_BAD_JSON"),"MALFORMED_RESPONSE"],[()=>new Response("x".repeat(65537)),"RESPONSE_TOO_LARGE"]]){
+  let calls=0;const result=await fixture({provider:replyProvider(geminiEnv,async()=>{calls++;return make()})}).service.suggest(W,C);assert.ok(result.error);assert.equal(calls,1);assert.equal(seen.at(-1).category,category);
+ }
+ assert.ok(!JSON.stringify(seen).includes("PRIVATE"));
+});
+
+test("Gemini treats header-safe keys as opaque without trimming or applying guessed alphabets",async()=>{
+ for(const key of ["FAKE.opaque:credential+with/punctuation==","synthetic-token", "FAKE."+"a".repeat(600)]){
+  let header;const provider=replyProvider({...geminiEnv,HELPPILOT_GEMINI_API_KEY:key},async(_url,init)=>{header=new Headers(init.headers).get("x-goog-api-key");return geminiResponse()});
+  assert.ok(provider);assert.ok((await fixture({provider}).service.suggest(W,C)).draft);assert.equal(header,key);
+ }
+});
+test("Gemini malformed credential configuration is rejected before transport without normalization",()=>{
+ let calls=0;const transport=async()=>{calls++;throw Error("NETWORK_FORBIDDEN")};
+ for(const key of [undefined,""," "," leading","trailing ","inside space","tab\tkey","line\r\nX-Evil:injection","null\0key","del\x7fkey","unicode-\u2603",'"quoted"',"'quoted'","HELPPILOT_GEMINI_API_KEY=fake","GEMINI_API_KEY=fake","GOOGLE_API_KEY=fake","x-goog-api-key:fake","Bearer fake","<your-private-key>","placeholder","your_api_key","replace-me","a".repeat(8193)])assert.equal(replyProvider({...geminiEnv,HELPPILOT_GEMINI_API_KEY:key},transport),null);
+ assert.equal(calls,0);
+});
+
+const {suggestionExecution}=await load("lib/server/reply-assistant/execution");
+test("end-to-end deadline bounds never-settling authorization context provider and revalidation",async t=>{
+ t.mock.method(console,"info",()=>{});
+ for(const point of ["auth","context","provider","revalidation"]){let auths=0,providerCalls=0;const clock=suggestionExecution(10);let signal;
+ const f=fixture({authenticate:async()=>{auths++;return point==="auth"||point==="revalidation"&&auths===2?new Promise(()=>{}):{id:U}},loadContext:async()=>point==="context"?new Promise(()=>{}):context(),provider:{suggest:async(_ctx,s)=>{signal=s;providerCalls++;return point==="provider"?new Promise(()=>{}):"Synthetic draft"}}});
+ try{const result=await f.service.suggest(W,C,clock);assert.match(result.error,/timed out/);assert.equal(result.draft,undefined);assert.ok(providerCalls<=1);if(signal)assert.equal(signal.aborted,true);}finally{clock.close();}
+ }
+});
+test("deadline aborts both provider transports and discards late completion",async t=>{
+ t.mock.method(console,"info",()=>{});t.mock.method(console,"warn",()=>{});
+ for(const config of [env,geminiEnv]){const clock=suggestionExecution(10);let calls=0;const provider=replyProvider(config,async(_url,init)=>{calls++;return new Promise((_resolve,reject)=>init.signal.addEventListener("abort",()=>reject(new DOMException("PRIVATE","AbortError")),{once:true}))});try{assert.ok((await fixture({provider}).service.suggest(W,C,clock)).error);assert.equal(calls,1);}finally{clock.close();}}
+ let finish;const clock=suggestionExecution(10);let auths=0;const f=fixture({authenticate:async()=>{auths++;return{id:U}},provider:{suggest:()=>new Promise(r=>{finish=r})}});const result=await f.service.suggest(W,C,clock);assert.ok(result.error);finish("Late draft");await new Promise(r=>setTimeout(r,5));assert.equal(auths,1);assert.equal(result.draft,undefined);clock.close();
+});
+test("safe stage markers correlate normal success without private identifiers",async t=>{
+ const entries=[];t.mock.method(console,"info",(label,data)=>entries.push({label,...data}));const clock=suggestionExecution(1000);clock.mark("ACTION_ENTRY","STARTED");try{assert.ok((await fixture().service.suggest(W,C,clock)).draft);clock.mark("ACTION_COMPLETION","SUCCEEDED");}finally{clock.close();}
+ assert.deepEqual(entries.map(e=>e.stage),["ACTION_ENTRY","PROVIDER_START","PROVIDER_COMPLETION","ACTION_COMPLETION"]);assert.equal(new Set(entries.map(e=>e.correlation)).size,1);for(const privateValue of [W,C,U,"Package question","Where is my order?"])assert.ok(!JSON.stringify(entries).includes(privateValue));
+});
+
+test("action execution boundary rejects stalled setup and already-expired late values",async t=>{
+ t.mock.method(console,"info",()=>{});const clock=suggestionExecution(10);try{await assert.rejects(()=>clock.run(()=>new Promise(()=>{})),/SUGGESTION_DEADLINE/);assert.equal(clock.signal.aborted,true);await assert.rejects(()=>clock.run(async()=>"late"),/SUGGESTION_DEADLINE/);}finally{clock.close();}
+ const start=Date.now();const delayed=suggestionExecution(1000);try{t.mock.method(Date,"now",()=>start+5000);assert.throws(()=>delayed.check(),/SUGGESTION_DEADLINE/);}finally{delayed.close();}
 });
