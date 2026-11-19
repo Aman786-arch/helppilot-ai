@@ -1,7 +1,7 @@
 import "server-only";
 import { isUuid, AccessDeniedError } from "../auth/policy";
 import type { ReplyContext, ReplySuggestion } from "../../reply-assistant";
-import { AI_UNAVAILABLE, type ReplyProvider } from "./provider";
+import { AI_UNAVAILABLE, ReplyProviderError, type ReplyProvider } from "./provider";
 class SuggestionLimited extends Error {}
 export function createSuggestionLimiter(now = Date.now) {
   const buckets = new Map<string, { count: number; until: number }>();
@@ -38,14 +38,18 @@ export function createReplyAssistant(dependencies: {
 }) {
   return { async suggest(workspace: string, conversation: string): Promise<ReplySuggestion> {
     let release: (() => void) | undefined;
+    let stage = "AUTHENTICATION";
     try {
       if (typeof workspace !== "string" || typeof conversation !== "string" || !isUuid(workspace) || !isUuid(conversation)) throw new AccessDeniedError();
       const actor = await dependencies.authenticate(); if (!actor || !isUuid(actor.id)) throw new AccessDeniedError();
       if (!dependencies.provider) return { error: AI_UNAVAILABLE };
       release = dependencies.limiter.reserve(actor.id, workspace);
+      stage = "CONTEXT_READ";
       const context = boundedContext(await dependencies.loadContext(workspace, conversation));
+      stage = "PROVIDER_REQUEST";
       const draft = validDraft(await dependencies.provider.suggest(context));
       // Recheck session, membership, status and context after the network request.
+      stage = "REVALIDATION";
       if ((await dependencies.authenticate()).id !== actor.id) throw new AccessDeniedError();
       const current = boundedContext(await dependencies.loadContext(workspace, conversation));
       if (JSON.stringify(current) !== JSON.stringify(context)) return { error: "This conversation changed. Request a fresh suggestion." };
@@ -53,6 +57,10 @@ export function createReplyAssistant(dependencies: {
     } catch (error) {
       if (error instanceof SuggestionLimited) return { error: "AI suggestions are busy or rate limited. Please wait a minute." };
       if (error instanceof AccessDeniedError) return { error: "Suggestions are unavailable for this conversation. Refresh and check your workspace access." };
+      const diagnostic = error instanceof ReplyProviderError
+        ? { stage, category: error.category, httpStatus: error.httpStatus, providerCode: error.providerCode }
+        : { stage, category: "APPLICATION_FAILURE", httpStatus: null, providerCode: null };
+      console.warn("AI_REPLY_FAILURE", diagnostic); // Fixed categories/statuses only. Never log the exception.
       return { error: "Unable to suggest a reply. Please try again later." };
     } finally { release?.(); }
   } };

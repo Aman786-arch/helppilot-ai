@@ -48,5 +48,8 @@ export async function suggestReply(workspaceId: string, id: string): Promise<imp
     if (!trustedOrigin((await headers()).get("origin"), authConfiguration().baseURL)) return { error: "This request could not be verified. Reload and try again." };
     const { replyAssistant } = await import("@/lib/server/reply-assistant");
     return await replyAssistant().suggest(workspaceId, id);
-  } catch { return { error: "Unable to suggest a reply. Please try again later." }; }
+  } catch {
+    console.warn("AI_REPLY_FAILURE", { stage: "ACTION_SETUP", category: "APPLICATION_FAILURE", httpStatus: null, providerCode: null });
+    return { error: "Unable to suggest a reply. Please try again later." };
+  }
 }

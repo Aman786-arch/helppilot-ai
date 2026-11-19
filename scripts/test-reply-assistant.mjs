@@ -94,3 +94,57 @@ test("transport failure is sanitized without retry and global budget is bounded"
  const limiter=createSuggestionLimiter();for(let i=0;i<50;i++)limiter.reserve("actor"+i,"workspace"+i)();
  assert.throws(()=>limiter.reserve("other","other-workspace"));
 });
+test("documented REST output handles reasoning items before assistant text and combines text parts",async()=>{
+ const provider=replyProvider(env,async()=>Response.json({
+  status:"completed",
+  output:[
+   {type:"reasoning",id:"rs_offline",summary:[]},
+   {type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:"Thanks for reaching out.",annotations:[]},{type:"output_text",text:"Could you share your order number?",annotations:[]}]}
+  ]
+ }));
+ const result=await fixture({provider}).service.suggest(W,C);
+ assert.deepEqual(result,{draft:"Thanks for reaching out.\nCould you share your order number?"});
+});
+test("provider abort is sanitized and never triggers an automatic retry",async()=>{
+ let calls=0;
+ const provider=replyProvider(env,async(_url,init)=>{
+  calls++;assert.ok(init.signal instanceof AbortSignal);
+  throw new DOMException("OFFLINE_PRIVATE_TIMEOUT_DETAIL","TimeoutError");
+ });
+ const result=await fixture({provider}).service.suggest(W,C);
+ assert.equal(calls,1);assert.equal(result.draft,undefined);assert.ok(result.error);
+ assert.ok(!JSON.stringify(result).includes("OFFLINE_PRIVATE_TIMEOUT_DETAIL"));
+});
+test("sanitized diagnostics distinguish authentication access model quota and rate failures",async t=>{
+ const seen=[];t.mock.method(console,"warn",(_label,value)=>seen.push(value));
+ for(const [status,code,category]of [
+  [401,"invalid_api_key","AUTHENTICATION_REJECTED"],[403,"permission_denied","ACCESS_DENIED"],
+  [404,"model_not_found","MODEL_UNAVAILABLE"],[429,"insufficient_quota","QUOTA_EXHAUSTED"],
+  [429,"credit_balance_exhausted","QUOTA_EXHAUSTED"],[429,"rate_limit_exceeded","RATE_LIMITED"],
+  [429,"UNTRUSTED_PRIVATE_CODE","RATE_OR_QUOTA_LIMITED"],[503,null,"PROVIDER_UNAVAILABLE"]
+ ]){
+  const provider=replyProvider(env,async()=>Response.json({error:{code,message:"PRIVATE_BODY_SECRET "+env.HELPPILOT_AI_API_KEY,headers:{Authorization:"PRIVATE_HEADER"}}},{status}));
+  const result=await fixture({provider}).service.suggest(W,C);
+  assert.equal(result.draft,undefined);assert.ok(result.error);
+  assert.deepEqual(seen.at(-1),{stage:"PROVIDER_REQUEST",category,httpStatus:status,providerCode:code==="UNTRUSTED_PRIVATE_CODE"?null:code});
+ }
+ const logs=JSON.stringify(seen);
+ for(const secret of ["PRIVATE_BODY_SECRET","PRIVATE_HEADER",env.HELPPILOT_AI_API_KEY,"UNTRUSTED_PRIVATE_CODE"])assert.ok(!logs.includes(secret));
+});
+test("malformed error bodies preserve HTTP status without exposing body or guessing quota",async t=>{
+ const seen=[];t.mock.method(console,"warn",(_label,value)=>seen.push(value));
+ const result=await fixture({provider:replyProvider(env,async()=>new Response("PRIVATE_RESPONSE_BODY",{status:429}))}).service.suggest(W,C);
+ assert.ok(result.error);assert.deepEqual(seen,[{stage:"PROVIDER_REQUEST",category:"RATE_OR_QUOTA_LIMITED",httpStatus:429,providerCode:null}]);
+});
+test("timeout network and output token budget failures retain only safe diagnostic categories",async t=>{
+ const seen=[];t.mock.method(console,"warn",(_label,value)=>seen.push(value));
+ for(const [transport,category,status]of [
+  [async()=>{throw new DOMException("PRIVATE_TIMEOUT_DETAIL","TimeoutError")},"TIMEOUT",null],
+  [async()=>{throw new TypeError("PRIVATE_NETWORK_DETAIL")},"NETWORK_FAILURE",null],
+  [async()=>Response.json({status:"incomplete",incomplete_details:{reason:"max_output_tokens"},output:[]}),"OUTPUT_TOKEN_LIMIT",200]
+ ]){
+  assert.ok((await fixture({provider:replyProvider(env,transport)}).service.suggest(W,C)).error);
+  assert.deepEqual(seen.at(-1),{stage:"PROVIDER_REQUEST",category,httpStatus:status,providerCode:null});
+ }
+ assert.ok(!JSON.stringify(seen).includes("PRIVATE"));
+});
