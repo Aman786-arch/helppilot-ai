@@ -20,6 +20,8 @@
     "test:guest-chat": "node --conditions=react-server scripts/test-guest-chat.mjs",
     "test:guest-chat-ui": "node scripts/test-guest-chat-ui.mjs",
     "test:guest-disabled": "node scripts/verify-guest-disabled.mjs",
+    "test:credential-init-prototype": "node --test scripts/credential-init-prototype/prototype.test.mjs",
+    "prototype:credential-init": "node scripts/credential-init-prototype/run.mjs",
     "migration-test:offline": "node --test scripts/migration-test/offline.test.mjs scripts/migration-test/constraint-assertions.test.mjs",
     "migration-test:config": "node scripts/migration-test/config.mjs",
     "migration-test:preflight": "node --conditions=react-server scripts/migration-test/runner.mjs preflight",
