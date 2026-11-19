@@ -1,0 +1,43 @@
+"use server";
+import { headers } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { supportService } from "@/lib/server/support";
+import { AuthenticationRequiredError } from "@/lib/server/auth/session";
+import { AccessDeniedError } from "@/lib/server/auth/policy";
+import { authConfiguration } from "@/lib/server/auth/configuration";
+import { formInput, trustedOrigin } from "@/lib/server/auth/request-policy";
+import { SupportInputError, type SupportFormState } from "@/lib/support-validation";
+
+async function checkedForm(form: FormData) {
+  if (!trustedOrigin((await headers()).get("origin"), authConfiguration().baseURL)) throw new AccessDeniedError();
+  return formInput(form);
+}
+function failure(error: unknown): SupportFormState {
+  if (error instanceof AuthenticationRequiredError) redirect("/sign-in");
+  if (error instanceof SupportInputError) return { error: error.message, fields: error.fields };
+  if (error instanceof AccessDeniedError) return { error: "This action is not permitted. Refresh the inbox and check your workspace selection." };
+  if (error && typeof error === "object" && "code" in error && error.code === "P2002") return { error: "These customer details already exist in this workspace. Choose the existing customer." };
+  return { error: "We couldn’t save your changes. Please try again." };
+}
+function refresh(id?: string) {
+  revalidatePath("/app/inbox");
+  if (id) revalidatePath(`/app/inbox/${id}`);
+}
+export async function newConversation(workspaceId: string, _previous: SupportFormState, form: FormData): Promise<SupportFormState> {
+  let id: string;
+  try { const input = await checkedForm(form); id = await supportService().createConversation(workspaceId, input); }
+  catch (error) { return failure(error); }
+  refresh(id);
+  redirect(`/app/inbox/${encodeURIComponent(id)}?workspace=${encodeURIComponent(workspaceId)}`);
+}
+export async function sendReply(workspaceId: string, id: string, _previous: SupportFormState, form: FormData): Promise<SupportFormState> {
+  try { await supportService().reply(workspaceId, id, await checkedForm(form)); }
+  catch (error) { return failure(error); }
+  refresh(id); return { success: "Reply saved to your workspace." };
+}
+export async function changeStatus(workspaceId: string, id: string, _previous: SupportFormState, form: FormData): Promise<SupportFormState> {
+  try { await supportService().setStatus(workspaceId, id, await checkedForm(form)); }
+  catch (error) { return failure(error); }
+  refresh(id); return { success: "Conversation status updated." };
+}
