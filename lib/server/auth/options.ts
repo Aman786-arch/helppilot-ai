@@ -1,3 +1,4 @@
+import { sendAuthVerification } from "./production-services";
 import type { BetterAuthOptions } from "better-auth";
 import { getCurrentAdapter } from "@better-auth/core/context";
 import type { authConfiguration } from "./configuration";
@@ -6,8 +7,8 @@ export function authOptions(config: ReturnType<typeof authConfiguration>) {
   return {
     appName: "HelpPilot AI", baseURL: config.baseURL, secret: config.secret,
     trustedOrigins: [config.baseURL],
-    emailAndPassword: { enabled: true, minPasswordLength: 12, maxPasswordLength: 128, requireEmailVerification: false },
-    emailVerification: { sendOnSignUp: false },
+    emailAndPassword: { enabled: true, minPasswordLength: 12, maxPasswordLength: 128, requireEmailVerification: !!config.production, autoSignIn: !config.production },
+    emailVerification: { sendOnSignUp: !!config.production, sendOnSignIn: false, autoSignInAfterVerification: false, expiresIn: 3600, ...(config.production ? { sendVerificationEmail: async ({ user, token }: { user: { email: string }; token: string }) => { await sendAuthVerification(config, user.email, token); } } : {}) },
     session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24, cookieCache: { enabled: false } },
     advanced: {
       database: { generateId: "uuid" as const }, useSecureCookies: config.secureCookies,
@@ -25,8 +26,8 @@ export function authOptions(config: ReturnType<typeof authConfiguration>) {
       // Registration may still be inside the adapter transaction. A global Prisma
       // query would not necessarily see the newly inserted, uncommitted user.
       const adapter = await getCurrentAdapter(context.context.adapter);
-      const user = await adapter.findOne<{ deletedAt?: Date | null }>({ model: "user", where: [{ field: "id", value: session.userId }] });
-      if (!user || user.deletedAt != null) return false;
+      const user = await adapter.findOne<{ deletedAt?: Date | null; emailVerified?: boolean }>({ model: "user", where: [{ field: "id", value: session.userId }] });
+      if (!user || user.deletedAt != null || (config.production && user.emailVerified !== true)) return false;
       return { data: session };
     } } } },
     logger: { disabled: true },

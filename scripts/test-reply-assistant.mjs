@@ -231,3 +231,5 @@ test("action execution boundary rejects stalled setup and already-expired late v
  t.mock.method(console,"info",()=>{});const clock=suggestionExecution(10);try{await assert.rejects(()=>clock.run(()=>new Promise(()=>{})),/SUGGESTION_DEADLINE/);assert.equal(clock.signal.aborted,true);await assert.rejects(()=>clock.run(async()=>"late"),/SUGGESTION_DEADLINE/);}finally{clock.close();}
  const start=Date.now();const delayed=suggestionExecution(1000);try{t.mock.method(Date,"now",()=>start+5000);assert.throws(()=>delayed.check(),/SUGGESTION_DEADLINE/);}finally{delayed.close();}
 });
+
+test("production and preview AI stay disabled even with valid keys",()=>{for(const config of [env,geminiEnv])for(const restriction of [{NODE_ENV:"production"},{VERCEL_ENV:"preview"}])assert.equal(replyProvider({...config,...restriction},async()=>{throw Error("NETWORK_FORBIDDEN")}),null);});

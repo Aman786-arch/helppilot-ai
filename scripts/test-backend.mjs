@@ -17,13 +17,13 @@ async function loadTypeScript(path) {
   mkdirSync(resolve("artifacts/backend-tests"), { recursive: true });
   const source = readFileSync(path, "utf8");
   const result = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-  writeFileSync(destination, result.outputText);
+  writeFileSync(destination, result.outputText.replaceAll('"../database-url"', '"./lib_server_database-url.mjs"'));
   return import(pathToFileURL(destination).href);
 }
 
 const policy = await loadTypeScript("lib/server/auth/policy.ts");
-const authConfiguration = await loadTypeScript("lib/server/auth/configuration.ts");
 const urls = await loadTypeScript("lib/server/database-url.ts");
+const authConfiguration = await loadTypeScript("lib/server/auth/configuration.ts");
 const { betterAuthSchemaOptions } = await loadTypeScript("lib/server/auth/schema-options.ts");
 const schema = readFileSync("prisma/schema.prisma", "utf8");
 const models = Object.fromEntries([...schema.matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)].map(([, name, body]) => [name, body]));

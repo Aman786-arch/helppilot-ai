@@ -1,3 +1,4 @@
+import { isAuthConfigured } from "@/lib/server/auth/configuration";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { Brand } from "@/components/brand";
@@ -20,7 +21,7 @@ export default async function Home() {
   // No-cookie visitors need no auth SDK/database modules. Cookie presence is
   // only a loading optimization; the existing helper still verifies identity.
   // An auth outage falls back to public links; /app retains its own authorization.
-  const showcase = process.env.NODE_ENV === "production";
+  const showcase = process.env.NODE_ENV === "production" && !isAuthConfigured();
   const authenticated = !showcase && (await headers()).has("cookie")
     ? Boolean(await import("@/lib/server/auth/session").then(auth => auth.getAuthenticatedUser()).catch(() => null))
     : false;

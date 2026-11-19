@@ -25,3 +25,8 @@ const limit = rateGlobal.helpPilotAuthLimiter ??= createAuthLimiter();
 export function allowAuthAttempt(email: string, secret: string) {
   return limit(createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex"));
 }
+
+export async function allowConfiguredAuthAttempt(identity: string, config: import("./configuration").AuthConfiguration) {
+  if (config.production) { const { sharedAuthLimit } = await import("./production-services"); return sharedAuthLimit(config, identity); }
+  return allowAuthAttempt(identity, config.secret);
+}

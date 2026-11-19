@@ -51,6 +51,7 @@ function httpCategory(status: number, code: unknown): Category {
   return status === 400 || status === 422 ? "REQUEST_REJECTED" : "HTTP_FAILURE";
 }
 export function replyProvider(env: Record<string, string | undefined> = process.env, transport: typeof fetch = fetch): ReplyProvider | null {
+  if (env.NODE_ENV === "production" || env.VERCEL_ENV) return null;
   if (env.HELPPILOT_AI_PROVIDER === "gemini") return geminiReplyProvider(env, transport);
   const key = env.HELPPILOT_AI_API_KEY, model = env.HELPPILOT_AI_MODEL;
   if (env.HELPPILOT_AI_PROVIDER !== "openai" || !key || key.length < 20 || key.length > 512 || /\s/.test(key)

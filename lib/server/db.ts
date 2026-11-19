@@ -1,4 +1,5 @@
 import "server-only";
+import { requireHostedAuthDatabase } from "./auth/configuration";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "./generated/prisma/client";
 import { requireDatabaseUrl } from "./database-url";
@@ -12,7 +13,7 @@ export function getDb(): PrismaClient {
   const production = process.env.NODE_ENV === "production";
   const existing = production ? productionClient : databaseGlobal.helpPilotPrisma;
   if (existing) return existing;
-  const connectionString = process.env.HELPPILOT_LOCAL_DEMO ? undefined : requireDatabaseUrl(process.env.DATABASE_URL, production);
+  const connectionString = process.env.HELPPILOT_LOCAL_DEMO ? undefined : production ? requireHostedAuthDatabase(process.env) : requireDatabaseUrl(process.env.DATABASE_URL, false);
   const adapter = process.env.HELPPILOT_LOCAL_DEMO ? localDemoAdapter() : new PrismaPg({ connectionString, max: 5, connectionTimeoutMillis: 5000, idleTimeoutMillis: 30000, application_name: "helppilot-ai" });
   const client = new PrismaClient({ adapter, log: [] });
   if (production) productionClient = client;

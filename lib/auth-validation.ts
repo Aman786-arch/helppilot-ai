@@ -1,4 +1,4 @@
-export type FormState = { error?: string; fields?: Record<string, string> };
+export type FormState = { success?: string; error?: string; fields?: Record<string, string> };
 export type AuthInput = { name?: string; email: string; password: string };
 
 export function validateAuthInput(input: Record<string, unknown>, registration: boolean) {

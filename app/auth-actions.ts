@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { validateAuthInput, type FormState } from "@/lib/auth-validation";
 import { getAuth } from "@/lib/server/auth/server";
 import { authConfiguration } from "@/lib/server/auth/configuration";
-import { allowAuthAttempt } from "@/lib/server/auth/rate-limit";
+import { allowConfiguredAuthAttempt } from "@/lib/server/auth/rate-limit";
 import { formInput, trustedOrigin } from "@/lib/server/auth/request-policy";
 
 async function authenticate(form: FormData, registration: boolean): Promise<FormState> {
@@ -14,8 +14,8 @@ async function authenticate(form: FormData, registration: boolean): Promise<Form
     const config = authConfiguration();
     const requestHeaders = await headers();
     if (!trustedOrigin(requestHeaders.get("origin"), config.baseURL)) return { error: "This request could not be verified. Reload the page and try again." };
-    if (!allowAuthAttempt(checked.data.email, config.secret)) return { error: "Too many attempts. Please wait a minute and try again." };
-    if (registration) await getAuth().api.signUpEmail({ headers: requestHeaders, body: { ...checked.data, name: checked.data.name! } });
+    if (!await allowConfiguredAuthAttempt(checked.data.email, config)) return { error: "Too many attempts. Please wait a minute and try again." };
+    if (registration) { await getAuth().api.signUpEmail({ headers: requestHeaders, body: { ...checked.data, name: checked.data.name! } }); if (config.production) return { success: "If registration is available for this address, check your inbox to verify your email before signing in." }; }
     else await getAuth().api.signInEmail({ headers: requestHeaders, body: checked.data });
   } catch {
     return { error: registration ? "We couldn’t create your account. Check your details or try signing in." : "Unable to sign in. Check your email and password, or try again later." };

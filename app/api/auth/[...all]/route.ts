@@ -2,7 +2,7 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/server/auth/server";
 import { authConfiguration } from "@/lib/server/auth/configuration";
 import { trustedOrigin, publicAuthRoute, publicAuthResponse } from "@/lib/server/auth/request-policy";
-import { allowAuthAttempt } from "@/lib/server/auth/rate-limit";
+import { allowConfiguredAuthAttempt } from "@/lib/server/auth/rate-limit";
 import { validateAuthInput } from "@/lib/auth-validation";
 
 export const runtime = "nodejs";
@@ -30,7 +30,7 @@ async function handle(request: Request) {
         if (!input || typeof input !== "object" || Array.isArray(input)) return json("Invalid request", 400);
         const checked = validateAuthInput(input as Record<string, unknown>, path.endsWith("sign-up/email"));
         if (!checked.valid) return json("Check the supplied account details", 400);
-        if (!allowAuthAttempt(checked.data.email, config.secret)) return json("Too many attempts. Try again in a minute.", 429);
+        if (!await allowConfiguredAuthAttempt(checked.data.email, config)) return json("Too many attempts. Try again in a minute.", 429);
         const inputHeaders = new Headers(request.headers);
         inputHeaders.delete("content-length"); inputHeaders.set("content-type", "application/json");
         request = new Request(request.url, { method: "POST", headers: inputHeaders, body: JSON.stringify(checked.data) });

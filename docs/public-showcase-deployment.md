@@ -1,5 +1,9 @@
 # Public interactive showcase
 
+This guide describes the default no-auth deployment. The separately implemented
+[Production auth Phase 1](production-auth-phase-1.md) remains OFF until all
+reviewed hosted/provider prerequisites and explicit opt-in are configured.
+
 Production serves the existing landing page and browser-only fictional inbox.
 All landing account CTAs point to /demo/inbox. Direct /sign-in and /sign-up
 visits explain that accounts are unavailable and offer the demo instead.

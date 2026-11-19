@@ -2,7 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { getAuth } from "./server";
 import { getDb } from "../db";
-import { isAuthConfigured } from "./configuration";
+import { isAuthConfigured, authConfiguration } from "./configuration";
 import { isUsableSession } from "./session-policy";
 
 export type AuthenticatedUser = Readonly<{ id: string; name: string; email: string }>;
@@ -18,7 +18,7 @@ export async function getAuthenticatedUser(): Promise<AuthenticatedUser | null> 
   try {
     const session = await getAuth().api.getSession({ headers: requestHeaders, query: { disableCookieCache: true, disableRefresh: true } });
     if (!isUsableSession(session) || !session) return null;
-    return await getDb().user.findFirst({ where: { id: session.user.id, deletedAt: null }, select: { id: true, name: true, email: true } });
+    return await getDb().user.findFirst({ where: { id: session.user.id, deletedAt: null, ...(authConfiguration().production ? { emailVerified: true } : {}) }, select: { id: true, name: true, email: true } });
   } catch { throw new Error("Account access is temporarily unavailable. Please try again."); }
 }
 export async function requireAuthenticatedUser(): Promise<AuthenticatedUser> {
