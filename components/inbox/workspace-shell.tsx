@@ -43,7 +43,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="workspace-body">
         <header className="workspace-topbar">
           <div className="workspace-breadcrumb"><span className="desktop-workspace-label">Workspace <Icon name="chevron" size={13} /></span><Link href="/demo/inbox">Inbox</Link>{pathname !== "/demo/inbox" && <><Icon name="chevron" size={13} /><span>Conversation</span></>}</div>
-          <div className="workspace-tools"><span className="demo-badge"><span className="presence-dot" /> Demo workspace</span><button className="reset-demo" onClick={resetDemo}><Icon name="reset" size={15} /><span>Reset demo</span></button><Link href="/" className="icon-button mobile-website" aria-label="HelpPilot home"><Icon name="home" size={19} /></Link></div>
+          <div className="workspace-tools"><span className="demo-badge"><span className="presence-dot" /> Demo simulation</span><button className="reset-demo" onClick={resetDemo}><Icon name="reset" size={15} /><span>Reset demo</span></button><Link href="/" className="icon-button mobile-website" aria-label="HelpPilot home"><Icon name="home" size={19} /></Link></div>
         </header>
         <main id="workspace-content" className="workspace-content">{children}</main>
         <footer className="workspace-footer"><Icon name="info" size={14} /><span>Fictional customers. Replies stay in memory and reset on refresh. No live messaging or AI.</span></footer>

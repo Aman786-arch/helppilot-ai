@@ -6,9 +6,9 @@ import { Brand } from "../brand";
 import { Icon } from "../icon";
 import { landingLinks } from "../../lib/landing-links";
 
-export function LandingNavigation({ authenticated }: { authenticated: boolean }) {
+export function LandingNavigation({ authenticated, showcase = false }: { authenticated: boolean; showcase?: boolean }) {
   const [open, setOpen] = useState(false);
-  const { accountLinks } = landingLinks(authenticated);
+  const { accountLinks } = landingLinks(authenticated, showcase);
   return (
     <header className="site-header container">
       <Brand />

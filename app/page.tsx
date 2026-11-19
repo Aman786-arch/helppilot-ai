@@ -20,14 +20,15 @@ export default async function Home() {
   // No-cookie visitors need no auth SDK/database modules. Cookie presence is
   // only a loading optimization; the existing helper still verifies identity.
   // An auth outage falls back to public links; /app retains its own authorization.
-  const authenticated = (await headers()).has("cookie")
+  const showcase = process.env.NODE_ENV === "production";
+  const authenticated = !showcase && (await headers()).has("cookie")
     ? Boolean(await import("@/lib/server/auth/session").then(auth => auth.getAuthenticatedUser()).catch(() => null))
     : false;
-  const { primaryHref, primaryLabel } = landingLinks(authenticated);
+  const { primaryHref, primaryLabel } = landingLinks(authenticated, showcase);
   return (
     <div className="marketing-site">
       <a href="#main" className="skip-link">Skip to content</a>
-      <LandingNavigation authenticated={authenticated} />
+      <LandingNavigation authenticated={authenticated} showcase={showcase} />
       <main id="main">
         <section className="hero container" aria-labelledby="hero-title">
           <div className="hero-glow" aria-hidden="true" /><span className="hero-decoration" aria-hidden="true" />
@@ -41,7 +42,7 @@ export default async function Home() {
           <ScrollReveal><div className="roadmap-heading"><span>MORE TO LOOK FORWARD TO</span><span className="neutral-badge">Product roadmap · Not in this demo</span></div><div className="planned-features">{plannedFeatures.map(feature => <article key={feature.title}><Icon name={feature.icon} size={21} /><h3>{feature.title}</h3><p>{feature.text}</p><span className="planned-label">Planned</span></article>)}</div></ScrollReveal>
         </section>
         <section id="how-it-works" className="workflow-section"><div className="container"><ScrollReveal><div className="workflow-heading"><p className="overline">A MORE NATURAL WAY TO WORK</p><h2>From “can you help?”<br />to “all sorted.”</h2><p>Three simple steps. A better conversation on the other side.</p></div><ol className="workflow-steps">{[{ title: "Find your focus", text: "Search your inbox and open a conversation. One customer, one clear place to start.", icon: "inbox" }, { title: "Make it personal", text: "Review a sample suggestion or start fresh. The final word is always yours.", icon: "sparkles" }, { title: "Leave them smiling", text: "Add a demo reply, resolve the request, and move on with a little more breathing room.", icon: "check" }].map((step, index) => <li key={step.title}><div className="workflow-step-top"><span>0{index + 1}</span><Icon name={step.icon as IconName} size={21} /></div><h3>{step.title}</h3><p>{step.text}</p></li>)}</ol></ScrollReveal></div></section>
-        <section className="closing-section container"><ScrollReveal><div className="closing-panel"><div><p className="overline">YOUR NEXT GREAT CONVERSATION STARTS HERE</p><h2>A happier inbox.<br />A more human experience.</h2><p>Create your workspace, or explore the demo at your own pace.</p></div><div className="closing-action"><Link href={primaryHref} className="button button-dark">{primaryLabel} <Icon name="arrow" size={18} /></Link><span>The demo is always available &middot; No real messages sent</span></div><span className="closing-orbit" aria-hidden="true" /></div></ScrollReveal></section>
+        <section className="closing-section container"><ScrollReveal><div className="closing-panel"><div><p className="overline">YOUR NEXT GREAT CONVERSATION STARTS HERE</p><h2>A happier inbox.<br />A more human experience.</h2><p>{showcase ? "Explore a simulated workspace with fictional conversations. No account needed." : "Create your workspace, or explore the demo at your own pace."}</p></div><div className="closing-action"><Link href={primaryHref} className="button button-dark">{primaryLabel} <Icon name="arrow" size={18} /></Link><span>The demo is always available &middot; No real messages sent</span></div><span className="closing-orbit" aria-hidden="true" /></div></ScrollReveal></section>
       </main>
       <footer className="site-footer container"><div><Brand /><p>A little intelligence. A lot of human.</p></div><nav aria-label="Footer navigation"><a href="#product">Product</a><a href="#features">Features</a><a href="#how-it-works">How it works</a><Link href="/demo/inbox">Explore demo <Icon name="arrow" size={13} /></Link></nav><div className="footer-bottom"><span>© {new Date().getFullYear()} HelpPilot AI</span><span>Phase 1 · An interactive product demo</span></div></footer>
     </div>

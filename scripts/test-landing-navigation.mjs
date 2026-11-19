@@ -37,3 +37,11 @@ for (const authenticated of [false, true]) test(`${authenticated ? "signed-in" :
   assert.match(html, /aria-expanded="false"/);
   assert.match(mobile, /hidden=""/);
 });
+
+for (const authenticated of [false, true]) test(`production showcase overrides account links for authenticated=${authenticated}`, () => {
+  const links = landingLinks(authenticated, true);
+  assert.equal(links.primaryHref, "/demo/inbox");
+  const html = renderToStaticMarkup(React.createElement(LandingNavigation, { authenticated, showcase: true }));
+  assert.doesNotMatch(html, /href="\/sign-(?:in|up)"|href="\/app"/);
+  assert.equal((html.match(/href="\/demo\/inbox"/g) ?? []).length, 2);
+});

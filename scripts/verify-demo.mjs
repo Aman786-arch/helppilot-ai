@@ -13,9 +13,9 @@ try {
   await navigate("/");
   await check("document.querySelector('h1').textContent.includes('Less busywork') && document.querySelector('.hero-description').textContent.includes('customer support')", "landing clearly describes customer support");
   await check(noOverflow, "desktop landing has no horizontal overflow");
-  await check("document.querySelector('.navigation-actions a[href=\"/sign-in\"]').textContent === 'Sign in' && document.querySelector('.navigation-actions a[href=\"/sign-up\"]').textContent.includes('Get started')", "anonymous desktop header exposes sign-in and signup");
-  await check("document.querySelector('.hero-actions .button-primary').getAttribute('href') === '/sign-up' && document.querySelector('.hero-actions .button-primary').textContent.includes('Get started free')", "hero primary opens registration");
-  await check("document.querySelector('.closing-action .button').getAttribute('href') === '/sign-up'", "closing signup CTA uses the same destination");
+  await check("document.querySelector('.navigation-actions a[href=\"/demo/inbox\"]').textContent.includes('Explore demo') && !document.querySelector('.navigation-actions a[href=\"/sign-up\"]')", "production desktop header offers fictional demo");
+  await check("document.querySelector('.hero-actions .button-primary').getAttribute('href') === '/demo/inbox' && document.querySelector('.hero-actions .button-primary').textContent.includes('Explore demo')", "hero primary opens fictional demo");
+  await check("document.querySelector('.closing-action .button').getAttribute('href') === '/demo/inbox'", "closing demo CTA uses the same destination");
   for (const width of [650, 768, 820]) {
     await viewport(width, 1000);
     await check("document.querySelector('.navigation-actions').getBoundingClientRect().right <= innerWidth && document.querySelector('.brand').getBoundingClientRect().right <= document.querySelector('.desktop-navigation').getBoundingClientRect().left && document.querySelector('.desktop-navigation').getBoundingClientRect().right <= document.querySelector('.navigation-actions').getBoundingClientRect().left && document.querySelector('.desktop-navigation').getBoundingClientRect().height < 45", `header controls fit without overlap or wrapped links at ${width}px`);
@@ -142,7 +142,7 @@ try {
   await check(noOverflow, "mobile landing has no overflow");
   await click(".mobile-menu-toggle");
   await check("!document.querySelector('#mobile-navigation').hidden", "mobile navigation expands");
-  await check("document.querySelector('#mobile-navigation a[href=\"/sign-in\"]').textContent.includes('Sign in') && document.querySelector('#mobile-navigation a[href=\"/sign-up\"]').textContent.includes('Get started')", "anonymous mobile menu exposes sign-in and signup");
+  await check("document.querySelector('#mobile-navigation a[href=\"/demo/inbox\"]').textContent.includes('Explore demo') && !document.querySelector('#mobile-navigation a[href=\"/sign-up\"]')", "production mobile menu offers fictional demo");
   await click('#mobile-navigation a[href="#features"]');
   await check("location.hash === '#features' && document.querySelector('#mobile-navigation').hidden", "mobile feature navigation works and closes menu");
   await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -157,6 +157,10 @@ try {
   await check(noOverflow, "narrow mobile inbox has no overflow");
   await click(jamie);
   await check(noOverflow, "narrow mobile conversation has no overflow");
+  for (const path of ["/sign-in", "/sign-up"]) {
+    await navigate(path);
+    await check("!document.querySelector('form') && document.querySelector('a[href=\"/demo/inbox\"]') && document.body.textContent.includes('Account access is not available')", path + " offers demo instead of unavailable account creation");
+  }
   await cdp("Emulation.setScriptExecutionDisabled", { value: true });
   await navigate("/");
   await check("document.querySelector('h1').textContent.includes('Less busywork') && document.querySelectorAll('.planned-features article').length === 3", "landing story renders with page JavaScript disabled");

@@ -1,5 +1,9 @@
 # HelpPilot AI — Demo and Phase 2A backend foundation
 
+For the current public showcase scope, deployment commands and production safety
+boundaries, see [Public showcase deployment](docs/public-showcase-deployment.md).
+Historical phase notes below do not enable hosted authentication or messaging.
+
 A customer support product built in the existing Next.js App Router project. The redesigned frontend and six fictional fixtures remain unchanged. Phase 2A adds an offline PostgreSQL/Prisma foundation; the interactive demo still uses React memory only and needs no database URL. CommerceHub and GateFlow are outside this work.
 
 ## Phase 2A: offline backend foundation
