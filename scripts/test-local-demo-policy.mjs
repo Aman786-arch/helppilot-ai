@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import {readFileSync,mkdirSync,writeFileSync} from "node:fs";
+import ts from "typescript";
+import {pathToFileURL} from "node:url";
+import {resolve} from "node:path";
+const file=resolve("artifacts/local-policy/policy.mjs");mkdirSync(resolve("artifacts/local-policy"),{recursive:true});
+writeFileSync(file,ts.transpileModule(readFileSync("lib/server/local-demo-policy.ts","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);
+const {LOCAL_DEMO,localDemoEnabled,localDemoRequest}=await import(pathToFileURL(file).href);
+const valid={NODE_ENV:"development",HELPPILOT_LOCAL_DEMO:LOCAL_DEMO.attempt,HELPPILOT_LOCAL_DEMO_DATABASE:LOCAL_DEMO.database,BETTER_AUTH_URL:LOCAL_DEMO.origin};
+assert.equal(localDemoEnabled(valid),true);
+for(const changed of [{NODE_ENV:"production"},{NODE_ENV:"test"},{VERCEL:"1"},{VERCEL_ENV:"preview"},{CI:"true"},{HELPPILOT_LOCAL_DEMO:"other"},{HELPPILOT_LOCAL_DEMO_DATABASE:"helppilot_guest_local_test"},{BETTER_AUTH_URL:"http://localhost:3100"},{BETTER_AUTH_URL:"http://example.invalid"}])assert.equal(localDemoEnabled({...valid,...changed}),false);
+assert.equal(localDemoEnabled({NODE_ENV:"development"}),false);
+assert.equal(localDemoRequest(new Headers({host:"127.0.0.1:3100"})),true);
+for(const headers of [{host:"example.invalid"},{host:"127.0.0.1:3000"},{host:"127.0.0.1:3100",forwarded:"for=127.0.0.1"},{host:"127.0.0.1:3100","x-forwarded-for":"198.51.100.1"},{host:"127.0.0.1:3100","x-forwarded-host":"example.invalid"},{host:"127.0.0.1:3100","x-forwarded-proto":"https"}])assert.equal(localDemoRequest(new Headers(headers)),false);
+console.log("PASS 18 local gate/host security assertions.");

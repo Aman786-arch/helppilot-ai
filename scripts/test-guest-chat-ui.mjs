@@ -24,9 +24,9 @@ const css=readFileSync("app/globals.css","utf8").replace(/^@import.*$/gm,"")+rea
 const preview=renderToStaticMarkup(React.createElement(CustomerChat,{workspaceSlug:"alpha-team",initialView:view}));
 const fields=renderToStaticMarkup(React.createElement(NewCustomerFields,{busy:false}));
 writeFileSync("artifacts/guest-chat-ui/preview.html",`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><title>HelpPilot customer chat — inert offline preview</title><style>${css}</style></head><body><p style="text-align:center;padding:15px">Fictional offline visual preview. Forms are inert; scripts and network access are blocked.</p><main class="guest-chat"><section class="guest-card"><div class="guest-heading"><h1>Start a conversation</h1></div><form class="guest-start">${fields}</form></section></main>${preview.replace(/href="[^"]*"/g,'href="#"')}</body></html>`);
-test("customer UI renders honest loading and disabled-phase messaging without credentials",()=>{
+test("customer UI renders honest loading and local synthetic-demo messaging without credentials",()=>{
   const html=renderToStaticMarkup(React.createElement(CustomerChat,{workspaceSlug:"alpha-team"}));
-  assert.ok(html.includes("Development preview")); assert.ok(html.includes("not enabled")); assert.ok(html.includes('role="status"')); assert.ok(!html.includes("hp_guest_"));
+  assert.ok(html.includes("Local development")); assert.ok(html.includes("synthetic demo")); assert.ok(html.includes('role="status"')); assert.ok(!html.includes("hp_guest_"));
 });
 test("new-customer form has accessible contact, subject and bounded first-message fields",()=>{
   const html=renderToStaticMarkup(React.createElement(NewCustomerFields,{busy:false}));

@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 /** Small CDP harness using Node's WebSocket and an installed browser; no extra dependencies. */
-export async function createBrowserSession() {
+export async function createBrowserSession(existingOrigin) {
+  if (existingOrigin !== undefined && existingOrigin !== "http://127.0.0.1:3100") throw new Error("Only the fixed loopback demo may reuse a server.");
   const browserPath = process.env.CHROME_PATH || [
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -12,11 +13,11 @@ export async function createBrowserSession() {
   ].find(existsSync);
   if (!browserPath) throw new Error("Set CHROME_PATH to an installed Chromium browser.");
   const port = 30000 + process.pid % 10000;
-  const origin = `http://127.0.0.1:${port}`;
+  const origin = existingOrigin ?? `http://127.0.0.1:${port}`;
   const debugOrigin = `http://127.0.0.1:${port + 1}`;
   const output = resolve("artifacts");
   mkdirSync(output, { recursive: true });
-  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
+  const server = existingOrigin ? { kill() {}, stdout: { on() {} }, stderr: { on() {} } } : spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(port)], {
     windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   let serverLog = "";
@@ -28,7 +29,7 @@ export async function createBrowserSession() {
   const pending = new Map();
   let requestId = 0;
 
-  async function waitFor(callback, label, timeout = 15000) {
+  async function waitFor(callback, label, timeout = existingOrigin ? 45000 : 15000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
       try { if (await callback()) return; } catch {}
@@ -44,7 +45,7 @@ export async function createBrowserSession() {
   }
 
   try {
-    console.log("Starting local production server…");
+    console.log(existingOrigin ? "Using verified loopback demo…" : "Starting local production server…");
     await waitFor(async () => (await fetch(origin, { signal: AbortSignal.timeout(2500) })).ok, "server", 30000);
     browser = spawn(browserPath, ["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-gpu",
       `--remote-debugging-port=${port + 1}`, `--user-data-dir=${resolve(".browser-profile", String(process.pid))}`, "about:blank"], {
