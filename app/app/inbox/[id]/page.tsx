@@ -1,3 +1,4 @@
+import { replySuggestionsAvailable } from "@/lib/server/reply-assistant";
 import Link from "next/link";
 import { InboxFrame, SupportTime } from "@/components/support/inbox-frame";
 import { AgentReplyForm, ConversationStatusForm } from "@/components/support/support-forms";
@@ -14,7 +15,7 @@ export default async function ConversationPage({ params, searchParams }: { param
       {result.older && <Link className="support-history-link" href={inboxHref(workspaceId, { before: result.older }, item.id)}>← Older messages</Link>}{queryValue(search, "before") && <Link className="support-history-link" href={inboxHref(workspaceId, {}, item.id)}>Latest messages →</Link>}
       {!result.messages.length && <div className="support-empty"><h2>No messages yet</h2><p>Start the conversation with an agent reply.</p></div>}
       <ConversationHistory messages={result.messages} customerName={item.customer.name} />
-      {item.status === "RESOLVED" ? <div className="account-notice">This conversation is resolved. Change its status to Open or Pending to reply.</div> : queryValue(search, "before") ? <p className="support-history-link">Open the latest messages to reply.</p> : <AgentReplyForm workspaceId={workspaceId} conversationId={item.id} />}
+      {item.status === "RESOLVED" ? <div className="account-notice">This conversation is resolved. Change its status to Open or Pending to reply.</div> : queryValue(search, "before") ? <p className="support-history-link">Open the latest messages to reply.</p> : <AgentReplyForm key={workspaceId + ":" + item.id} workspaceId={workspaceId} conversationId={item.id} suggestionsEnabled={replySuggestionsAvailable()} />}
     </section><aside className="support-surface support-details"><details open><summary>Customer details</summary><dl><dt>Name</dt><dd>{item.customer.name}</dd><dt>Email</dt><dd>{item.customer.email}</dd><dt>Phone</dt><dd>{item.customer.phone ?? "Not provided"}</dd><dt>Priority</dt><dd>{item.priority.toLowerCase()}</dd></dl></details><ConversationStatusForm workspaceId={workspaceId} conversationId={item.id} status={item.status} /><p className="account-hint">Changes are saved to this workspace. No email or customer notifications are sent.</p></aside></div>
   </InboxFrame>;
 }

@@ -1,6 +1,7 @@
 "use client";
-import { useActionState, useState } from "react";
-import { newConversation, sendReply, changeStatus } from "@/app/app/inbox/actions";
+import { useActionState, useRef, useState, useTransition } from "react";
+import { newConversation, sendReply, changeStatus, suggestReply } from "@/app/app/inbox/actions";
+import type { ReplySuggestion } from "@/lib/reply-assistant";
 import { supportStatuses, type SupportFormState, type SupportStatus } from "@/lib/support-validation";
 
 function Feedback({ state }: { state: SupportFormState }) {
@@ -18,13 +19,41 @@ export function NewConversationForm({ workspaceId, customers, canCreateCustomer 
     <button className="button button-primary" disabled={pending || (mode === "existing" && !customers.length)}>{pending ? "Creating conversation…" : "Create conversation"}</button>
   </form>;
 }
-export function AgentReplyForm({ workspaceId, conversationId }: { workspaceId: string; conversationId: string }) {
+export function AgentReplyForm({ workspaceId, conversationId, suggestionsEnabled = false }: { workspaceId: string; conversationId: string; suggestionsEnabled?: boolean }) {
   const [content, setContent] = useState("");
+  const [suggestion, setSuggestion] = useState<ReplySuggestion>({});
+  const [suggesting, startSuggestion] = useTransition();
+  const reply = useRef<HTMLTextAreaElement>(null);
   const [state, action, pending] = useActionState(async (previous: SupportFormState, form: FormData) => {
     const result = await sendReply(workspaceId, conversationId, previous, form);
-    if (result.success) setContent(""); return result;
+    if (result.success) { setContent(""); setSuggestion({}); } return result;
   }, {});
-  return <form action={action} className="account-form support-composer" aria-busy={pending}><Feedback state={state} /><label htmlFor="agent-reply">Your reply</label><textarea id="agent-reply" name="content" required maxLength={5000} rows={4} value={content} onChange={event => setContent(event.target.value)} aria-invalid={!!state.fields?.content} aria-describedby="reply-delivery" placeholder="Write a thoughtful reply…" /><div className="support-composer-bottom"><p id="reply-delivery" className="account-hint">Saved to this workspace. Email notifications are not connected.</p><button className="button button-primary" disabled={pending || !content.trim()}>{pending ? "Saving…" : "Save reply"}</button></div></form>;
+  function suggest() {
+    setSuggestion({});
+    startSuggestion(async () => {
+      try { setSuggestion(await suggestReply(workspaceId, conversationId)); }
+      catch { setSuggestion({ error: "Unable to suggest a reply. Please try again later." }); }
+    });
+  }
+  return <form action={action} className="account-form support-composer" aria-busy={pending || suggesting}>
+    <Feedback state={state} />
+    <label htmlFor="agent-reply">Your reply</label>
+    <textarea ref={reply} id="agent-reply" name="content" required maxLength={5000} rows={4} value={content} onChange={event => setContent(event.target.value)} aria-invalid={!!state.fields?.content} aria-describedby="reply-delivery" placeholder="Write a thoughtful reply…" />
+    <div className="support-composer-bottom"><p id="reply-delivery" className="account-hint">Saved to this workspace only when you send. Email notifications are not connected.</p><button className="button button-primary" disabled={pending || suggesting || !content.trim()}>{pending ? "Sending…" : "Send reply"}</button></div>
+    <section aria-label="AI reply assistant">
+      <button type="button" className="button button-outline" onClick={suggest} disabled={!suggestionsEnabled || suggesting || pending} aria-describedby="reply-ai-info">{suggesting ? "Suggesting…" : "Suggest reply"}</button>
+      <p id="reply-ai-info" className="account-hint">{suggestionsEnabled ? "Recent saved messages are sent to OpenAI to draft a reply. Review every suggestion before sending." : "AI suggestions are unavailable. Ask your administrator to configure the server provider."}</p>
+      {suggesting && <p role="status" className="account-hint">Preparing a draft. Your current reply stays unchanged.</p>}
+      {suggestion.error && <p role="alert" className="account-error">{suggestion.error}</p>}
+      {suggestion.draft !== undefined && <div>
+        <label htmlFor="ai-reply-draft">AI draft · review and edit</label>
+        <textarea id="ai-reply-draft" value={suggestion.draft} onChange={event => setSuggestion({ draft: event.target.value })} rows={4} maxLength={2000} aria-describedby="reply-ai-review" />
+        <p id="reply-ai-review" className="account-hint">This draft has not been sent or saved.</p>
+        <button type="button" className="button button-outline" disabled={pending || !suggestion.draft.trim()} onClick={() => { setContent(suggestion.draft ?? ""); setSuggestion({}); reply.current?.focus(); }}>{content.trim() ? "Replace reply with draft" : "Use draft"}</button>
+        <button type="button" className="button button-outline" onClick={() => setSuggestion({})}>Discard draft</button>
+      </div>}
+    </section>
+  </form>;
 }
 export function ConversationStatusForm({ workspaceId, conversationId, status }: { workspaceId: string; conversationId: string; status: SupportStatus }) {
   const [state, action, pending] = useActionState(changeStatus.bind(null, workspaceId, conversationId), {} as SupportFormState);

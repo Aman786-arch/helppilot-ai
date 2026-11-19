@@ -16,6 +16,7 @@
     "test:auth": "node --conditions=react-server scripts/test-auth.mjs",
     "test:auth-ui": "node scripts/verify-auth-ui.mjs",
     "test:landing": "node scripts/test-landing-navigation.mjs",
+    "test:reply-assistant": "node --conditions=react-server scripts/test-reply-assistant.mjs",
     "test:support": "node --conditions=react-server scripts/test-support.mjs",
     "test:support-ui": "node scripts/test-support-ui.mjs",
     "test:guest-migration": "node --test scripts/test-guest-migration.mjs",

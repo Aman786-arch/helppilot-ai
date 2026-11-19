@@ -73,7 +73,7 @@ function store(options = {}) {
       },
       message: {
         async create({ data }) { if (options.failMessage) throw new Error("synthetic message failure"); const row = { ...data, id: randomUUID(), createdAt: new Date(), memberSender: { user: { name: "Offline Agent" } } }; draft.messages.push(row); return row; },
-        async findMany({ where, orderBy, take }) { assert.ok(where.workspaceId && where.conversationId); assert.deepEqual(orderBy, [{ createdAt: "desc" }, { id: "desc" }]); assert.equal(take, 51); return draft.messages.filter(m => m.conversationId === where.conversationId && match(m, where, draft)).sort((a,b) => b.createdAt-a.createdAt || b.id.localeCompare(a.id)).slice(0,take); },
+        async findMany({ where, orderBy, take }) { assert.ok(where.workspaceId && where.conversationId); assert.deepEqual(orderBy, [{ createdAt: "desc" }, { id: "desc" }]); assert.ok([12, 51].includes(take)); return draft.messages.filter(m => m.conversationId === where.conversationId && match(m, where, draft)).sort((a,b) => b.createdAt-a.createdAt || b.id.localeCompare(a.id)).slice(0,take); },
       },
     };
     const result = await work(tx); state = draft; return result;
@@ -98,3 +98,22 @@ test("list keyset pagination orders activity and IDs and never reads another ten
 test("message history returns latest 50 chronologically and paginates older messages",async()=>{const s=store();s.edit(d=>{for(let i=0;i<55;i++)d.messages.push({id:randomUUID(),workspaceId:A,conversationId:conversationA,senderType:"AGENT",content:String(i),createdAt:new Date(baseDate.getTime()+i*1000),memberSender:null});});const recent=await s.service.detail(A,conversationA);assert.equal(recent.messages.length,50);assert.equal(recent.messages[0].content,"5");assert.equal(recent.messages.at(-1).content,"54");const older=await s.service.detail(A,conversationA,recent.older);assert.equal(older.messages.length,5);assert.equal(older.messages[0].content,"0");});
 test("invalid input and forged sender/role fields fail before any support writes",async()=>{const s=store();for(const input of [{content:" "},{content:"x".repeat(5001)},{content:"x\0"},{content:"ok",memberSenderId:memberB},{content:"ok",workspaceId:B},{content:"ok",senderType:"CUSTOMER"}])await assert.rejects(s.service.reply(A,conversationA,input),validation.SupportInputError);await assert.rejects(s.service.setStatus(A,conversationA,{status:"DELETED"}),validation.SupportInputError);await assert.rejects(s.service.createCustomer(A,{name:"X",email:"x@offline.invalid",role:"OWNER"}),validation.SupportInputError);assert.equal(s.state().messages.length,0);});
 test("cursor validation rejects malformed payloads and accepts only date/UUID tuples",()=>{const value=encodeSupportCursor(baseDate,conversationA);assert.deepEqual(decodeSupportCursor(value),{date:baseDate,id:conversationA});for(const bad of ["bad","!",Buffer.from(JSON.stringify(["bad",conversationA])).toString("base64url"),"a".repeat(201)])assert.throws(()=>decodeSupportCursor(bad),validation.SupportInputError);});
+
+test("AI context is read-only, recent, bounded, chronological and tenant scoped",async()=>{
+ const s=store({role:"AGENT"});
+ s.edit(d=>{
+  for(let i=0;i<15;i++)d.messages.push({id:randomUUID(),workspaceId:A,conversationId:conversationA,senderType:"CUSTOMER",content:"x".repeat(2000),createdAt:new Date(baseDate.valueOf()+i)});
+  d.messages.push({id:randomUUID(),workspaceId:B,conversationId:conversationB,senderType:"CUSTOMER",content:"OTHER TENANT SECRET",createdAt:new Date()});
+ });
+ const before=structuredClone(s.state());
+ const context=await s.service.replyContext(A,conversationA);
+ assert.equal(context.messages.length,12);assert.ok(context.messages.every(m=>m.content.length===1000&&!m.content.includes("OTHER TENANT")));
+ assert.deepEqual(context.messages.map(m=>m.id),before.messages.slice(3,15).map(m=>m.id));
+ assert.ok(context.messages.every(m=>Object.keys(m).sort().join(",")==="content,id,senderType"));
+ assert.deepEqual(s.state(),before);
+ for(const [workspace,id]of [[B,conversationB],[A,conversationB],[A,"invalid"]])await assert.rejects(s.service.replyContext(workspace,id),AccessDeniedError);
+ const anon=store({anonymous:true});await assert.rejects(anon.service.replyContext(A,conversationA));assert.equal(anon.calls.length,0);
+ for(const edit of [d=>{d.members[0].deactivatedAt=new Date()},d=>{d.users[0].deletedAt=new Date()},d=>{d.conversations[0].status="RESOLVED"}]){
+  const bad=store();bad.edit(edit);await assert.rejects(bad.service.replyContext(A,conversationA),AccessDeniedError);
+ }
+});

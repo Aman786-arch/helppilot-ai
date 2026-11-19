@@ -30,6 +30,18 @@ export function createSupportService(db: Pick<PrismaClient, "$transaction">, aut
     return id;
   }
   return {
+    /** Read-only context with the same active-agent locks and reply permission as sending. */
+    replyContext(workspaceId: string, conversation: string) {
+      return authorized(workspaceId, "conversation:reply", async (tx, context) => {
+        const id = uuid(conversation);
+        const item = await tx.conversation.findUnique({ where: { workspaceId_id: { workspaceId: context.workspaceId, id } }, select: { subject: true, status: true } });
+        if (!item || item.status === "RESOLVED") throw new AccessDeniedError();
+        const rows = await tx.message.findMany({ where: { workspaceId: context.workspaceId, conversationId: id },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 12,
+          select: { id: true, senderType: true, content: true } });
+        return { subject: item.subject, status: item.status, messages: rows.toReversed().map(row => ({ id: row.id, senderType: row.senderType, content: row.content.slice(0, 1000) })) };
+      });
+    },
     list(workspaceId: string, options: { status?: string; query?: string; after?: string } = {}) {
       return authorized(workspaceId, "conversation:read", async (tx, context) => {
         const query = options.query?.trim() ?? "";

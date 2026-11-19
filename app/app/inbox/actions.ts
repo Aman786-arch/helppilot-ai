@@ -41,3 +41,12 @@ export async function changeStatus(workspaceId: string, id: string, _previous: S
   catch (error) { return failure(error); }
   refresh(id); return { success: "Conversation status updated." };
 }
+
+/** A draft-only action: no message mutation or revalidation is performed. */
+export async function suggestReply(workspaceId: string, id: string): Promise<import("@/lib/reply-assistant").ReplySuggestion> {
+  try {
+    if (!trustedOrigin((await headers()).get("origin"), authConfiguration().baseURL)) return { error: "This request could not be verified. Reload and try again." };
+    const { replyAssistant } = await import("@/lib/server/reply-assistant");
+    return await replyAssistant().suggest(workspaceId, id);
+  } catch { return { error: "Unable to suggest a reply. Please try again later." }; }
+}
