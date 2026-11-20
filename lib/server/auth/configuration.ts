@@ -1,7 +1,7 @@
 import "server-only";
 import { requireDatabaseUrl } from "../database-url";
 export class AuthConfigurationError extends Error { constructor() { super("Authentication is not configured for this environment."); } }
-export type AuthConfiguration = { secret: string; baseURL: string; secureCookies: boolean; production?: { mailKey: string; mailFrom: string; redisURL: string; redisToken: string } };
+export type AuthConfiguration = { secret: string; baseURL: string; secureCookies: boolean; production?: { google: { clientId: string; clientSecret: string }; mailKey?: string; mailFrom?: string; redisURL: string; redisToken: string } };
 const headerSecret = (value: string | undefined) => !!value && value.length <= 8192 && /^[\x21-\x7e]+$/.test(value);
 export function authConfiguration(env: Record<string, string | undefined> = process.env): AuthConfiguration {
   const fail = () => { throw new AuthConfigurationError(); };
@@ -21,9 +21,9 @@ export function authConfiguration(env: Record<string, string | undefined> = proc
   try { requireHostedAuthDatabase(env); } catch { return fail(); }
   let redis: URL; try { redis = new URL(env.UPSTASH_REDIS_REST_URL ?? ""); } catch { return fail(); }
   if (redis.protocol !== "https:" || !redis.hostname.endsWith(".upstash.io") || redis.port || redis.username || redis.password || redis.pathname !== "/" || redis.search || redis.hash
-    || !headerSecret(env.UPSTASH_REDIS_REST_TOKEN) || !headerSecret(env.RESEND_API_KEY) || !env.HELPPILOT_AUTH_EMAIL_FROM
-    || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(env.HELPPILOT_AUTH_EMAIL_FROM)) return fail();
-  return { secret, baseURL: base.origin, secureCookies: true, production: { mailKey: env.RESEND_API_KEY!, mailFrom: env.HELPPILOT_AUTH_EMAIL_FROM, redisURL: redis.origin, redisToken: env.UPSTASH_REDIS_REST_TOKEN! } };
+    || !headerSecret(env.UPSTASH_REDIS_REST_TOKEN) || !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(env.GOOGLE_CLIENT_ID ?? "")
+    || !headerSecret(env.GOOGLE_CLIENT_SECRET) || /replace|placeholder|your_secret/i.test(env.GOOGLE_CLIENT_SECRET!)) return fail();
+  return { secret, baseURL: base.origin, secureCookies: true, production: { google: { clientId: env.GOOGLE_CLIENT_ID!, clientSecret: env.GOOGLE_CLIENT_SECRET! }, mailKey: env.RESEND_API_KEY, mailFrom: env.HELPPILOT_AUTH_EMAIL_FROM, redisURL: redis.origin, redisToken: env.UPSTASH_REDIS_REST_TOKEN! } };
 }
 export function requireHostedAuthDatabase(env: Record<string, string | undefined>) {
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw new AuthConfigurationError();

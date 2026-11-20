@@ -3,6 +3,9 @@
 This guide describes the default no-auth deployment. The separately implemented
 [Production auth Phase 1](production-auth-phase-1.md) remains OFF until all
 reviewed hosted/provider prerequisites and explicit opt-in are configured.
+That opt-in now requires the Google Web OAuth client described in the auth guide;
+email/password registration is disabled in production and no Resend sender is
+required for Google-only sign-in. This change does not activate or deploy auth.
 
 Production serves the existing landing page and browser-only fictional inbox.
 All landing account CTAs point to /demo/inbox. Direct /sign-in and /sign-up

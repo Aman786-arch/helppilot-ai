@@ -47,5 +47,8 @@ next-env.d.ts
 /.browser-profile/
 /artifacts/
 
+# Private one-shot production operation reservations and receipts; retain locally.
+/scripts/production-db/owner-schema-*.json
+
 # Regenerated offline; never imported into client components.
 /lib/server/generated/

@@ -12,6 +12,7 @@ async function authenticate(form: FormData, registration: boolean): Promise<Form
   if (!checked.valid) return { fields: checked.fields, error: "Please check the highlighted fields." };
   try {
     const config = authConfiguration();
+    if (config.production) return { error: "Use Continue with Google to access your account." };
     const requestHeaders = await headers();
     if (!trustedOrigin(requestHeaders.get("origin"), config.baseURL)) return { error: "This request could not be verified. Reload the page and try again." };
     if (!await allowConfiguredAuthAttempt(checked.data.email, config)) return { error: "Too many attempts. Please wait a minute and try again." };

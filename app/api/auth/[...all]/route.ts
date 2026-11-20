@@ -1,7 +1,7 @@
 import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/server/auth/server";
 import { authConfiguration } from "@/lib/server/auth/configuration";
-import { trustedOrigin, publicAuthRoute, publicAuthResponse } from "@/lib/server/auth/request-policy";
+import { trustedOrigin, publicAuthRoute, publicAuthResponse, googleCallbackInput, googleCallbackResponse } from "@/lib/server/auth/request-policy";
 import { allowConfiguredAuthAttempt } from "@/lib/server/auth/rate-limit";
 import { validateAuthInput } from "@/lib/auth-validation";
 
@@ -16,6 +16,15 @@ async function handle(request: Request) {
   if (!publicAuthRoute(request.method, path, search)) return json("Not found", 404);
   try {
     const config = authConfiguration();
+    if (config.production && ["/api/auth/sign-in/email", "/api/auth/sign-up/email"].includes(path)) return json("Not found", 404);
+    if (path === "/api/auth/callback/google") {
+      if (!config.production) return json("Not found", 404);
+      const url = new URL(request.url);
+      if (url.origin !== config.baseURL || !googleCallbackInput(url)) return googleCallbackResponse(new Response(null, { status: 400 }), config.baseURL);
+      if (!await allowConfiguredAuthAttempt("oauth:google:callback:" + url.searchParams.get("state"), config)) return googleCallbackResponse(new Response(null, { status: 429 }), config.baseURL);
+      const response = await toNextJsHandler(getAuth()).GET(request);
+      return googleCallbackResponse(response, config.baseURL);
+    }
     if (request.method === "POST") {
       if (!trustedOrigin(request.headers.get("origin"), config.baseURL)) return json("Request not permitted", 403);
       if (path !== "/api/auth/sign-out") {

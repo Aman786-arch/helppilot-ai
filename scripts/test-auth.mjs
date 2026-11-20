@@ -146,11 +146,11 @@ test("installed Better Auth hashes passwords and handles registration, duplicate
   await assert.rejects(auth.api.signInEmail({ body: { email: body.email, password: body.password } }));
 });
 
-const productionEnv={NODE_ENV:"production",VERCEL_ENV:"production",HELPPILOT_PRODUCTION_AUTH:"enabled",BETTER_AUTH_SECRET:"OfflineOnly-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdef",BETTER_AUTH_URL:"https://support.example.com",DATABASE_URL:"postgresql://hp_runtime:synthetic-password@db.example.com/help?sslmode=verify-full",HELPPILOT_DATABASE_HOST:"db.example.com",HELPPILOT_DATABASE_NAME:"help",HELPPILOT_DATABASE_ROLE:"hp_runtime",RESEND_API_KEY:"offline-mail-only",HELPPILOT_AUTH_EMAIL_FROM:"support@example.com",UPSTASH_REDIS_REST_URL:"https://offline.upstash.io",UPSTASH_REDIS_REST_TOKEN:"offline-redis-only"};
+const productionEnv={GOOGLE_CLIENT_ID:"offline-client.apps.googleusercontent.com",GOOGLE_CLIENT_SECRET:"offline-google-secret",NODE_ENV:"production",VERCEL_ENV:"production",HELPPILOT_PRODUCTION_AUTH:"enabled",BETTER_AUTH_SECRET:"OfflineOnly-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdef",BETTER_AUTH_URL:"https://support.example.com",DATABASE_URL:"postgresql://hp_runtime:synthetic-password@db.example.com/help?sslmode=verify-full",HELPPILOT_DATABASE_HOST:"db.example.com",HELPPILOT_DATABASE_NAME:"help",HELPPILOT_DATABASE_ROLE:"hp_runtime",RESEND_API_KEY:"offline-mail-only",HELPPILOT_AUTH_EMAIL_FROM:"support@example.com",UPSTASH_REDIS_REST_URL:"https://offline.upstash.io",UPSTASH_REDIS_REST_TOKEN:"offline-redis-only"};
 const {sharedAuthLimit,sendAuthVerification}=await load("lib/server/auth/production-services");
 test("production config requires explicit complete HTTPS verified-TLS target and strong secrets",()=>{
  const config=configuration.authConfiguration(productionEnv);assert.equal(config.secureCookies,true);assert.equal(config.baseURL,"https://support.example.com");assert.ok(config.production);
- for(const changed of [{NODE_TLS_REJECT_UNAUTHORIZED:"0"},{HELPPILOT_PRODUCTION_AUTH:undefined},{VERCEL_ENV:"preview"},{BETTER_AUTH_DEV_ALLOW_UNVERIFIED:"true"},{HELPPILOT_LOCAL_DEMO:"anything"},{BETTER_AUTH_URL:"http://support.example.com"},{BETTER_AUTH_URL:"https://localhost"},{BETTER_AUTH_URL:"https://support.example.com/path"},{BETTER_AUTH_URL:"https://support.example.com?x=1"},{BETTER_AUTH_SECRET:"x".repeat(64)},{RESEND_API_KEY:undefined},{HELPPILOT_AUTH_EMAIL_FROM:"bad\r\nheader"},{UPSTASH_REDIS_REST_URL:"http://offline.upstash.io"},{UPSTASH_REDIS_REST_URL:"https://evil.example.com"},{UPSTASH_REDIS_REST_TOKEN:undefined},{HELPPILOT_DATABASE_ROLE:"postgres"},{HELPPILOT_DATABASE_HOST:"wrong.example.com"},{HELPPILOT_DATABASE_NAME:"wrong"},{DATABASE_URL:productionEnv.DATABASE_URL.replace('verify-full','require')},{DATABASE_URL:productionEnv.DATABASE_URL+'&ssl=false'}])assert.throws(()=>configuration.authConfiguration({...productionEnv,...changed}));
+ for(const changed of [{NODE_TLS_REJECT_UNAUTHORIZED:"0"},{HELPPILOT_PRODUCTION_AUTH:undefined},{VERCEL_ENV:"preview"},{BETTER_AUTH_DEV_ALLOW_UNVERIFIED:"true"},{HELPPILOT_LOCAL_DEMO:"anything"},{BETTER_AUTH_URL:"http://support.example.com"},{BETTER_AUTH_URL:"https://localhost"},{BETTER_AUTH_URL:"https://support.example.com/path"},{BETTER_AUTH_URL:"https://support.example.com?x=1"},{BETTER_AUTH_SECRET:"x".repeat(64)},{GOOGLE_CLIENT_ID:undefined},{GOOGLE_CLIENT_SECRET:undefined},{UPSTASH_REDIS_REST_URL:"http://offline.upstash.io"},{UPSTASH_REDIS_REST_URL:"https://evil.example.com"},{UPSTASH_REDIS_REST_TOKEN:undefined},{HELPPILOT_DATABASE_ROLE:"postgres"},{HELPPILOT_DATABASE_HOST:"wrong.example.com"},{HELPPILOT_DATABASE_NAME:"wrong"},{DATABASE_URL:productionEnv.DATABASE_URL.replace('verify-full','require')},{DATABASE_URL:productionEnv.DATABASE_URL+'&ssl=false'}])assert.throws(()=>configuration.authConfiguration({...productionEnv,...changed}));
 });
 test("shared auth limiter uses atomic TTL buckets, hides identities and fails closed on outages",async()=>{
  const config=configuration.authConfiguration(productionEnv);let captured;
@@ -160,6 +160,55 @@ test("shared auth limiter uses atomic TTL buckets, hides identities and fails cl
  let calls=0;const states=new Map();const atomic=async(_url,init)=>{calls++;const c=JSON.parse(init.body);const global=(states.get(c[3])??0)+1;states.set(c[3],global);if(global>30)return Response.json({result:0});const account=(states.get(c[4])??0)+1;states.set(c[4],account);return Response.json({result:account<=5?1:0});};
  const results=await Promise.all(Array.from({length:8},()=>sharedAuthLimit(config,"same@offline.invalid",atomic)));assert.equal(results.filter(Boolean).length,5);assert.equal(calls,8);
 });
+test("shared Redis requests use only reserved HelpPilot keys, stable identity hashes and one same-slot EVAL",async()=>{
+ const config=configuration.authConfiguration(productionEnv);
+ const capture=async(c,identity)=>{let command;let calls=0;await sharedAuthLimit(c,identity,async(_url,init)=>{calls++;command=JSON.parse(init.body);return Response.json({result:1});});assert.equal(calls,1);return command;};
+ const first=await capture(config," Person@Offline.invalid ");
+ assert.deepEqual(first.slice(0,1),["EVAL"]);assert.equal(first.length,5);assert.equal(first[2],"2");
+ assert.match(first[3],/^helppilot:auth:\{[a-f0-9]{20}\}:global$/);
+ assert.match(first[4],/^helppilot:auth:\{[a-f0-9]{20}\}:account:[a-f0-9]{64}$/);
+ assert.equal(first[3].match(/\{([^}]+)\}/)[1],first[4].match(/\{([^}]+)\}/)[1]);
+ assert.deepEqual(first,await capture(config,"person@offline.invalid"));
+ const other=await capture(config,"other@offline.invalid");assert.equal(first[3],other[3]);assert.notEqual(first[4],other[4]);
+ for(const variant of [{...config,baseURL:"https://another.offline.invalid"},{...config,secret:config.secret+"-independent"}])assert.notEqual(first[3],(await capture(variant,"person@offline.invalid"))[3]);
+ const hostile=await capture(config,'gateflow:session:{x}:FLUSHDB');assert.match(hostile[4],/^helppilot:auth:\{[a-f0-9]{20}\}:account:[a-f0-9]{64}$/);assert.ok(!JSON.stringify(hostile).includes('gateflow:session'));
+ const commands=[...first[1].matchAll(/redis\.call\('([^']+)',KEYS\[([12])\](?:,60)?\)/g)];
+ assert.equal(commands.length,4);assert.deepEqual(commands.map(m=>[m[1],m[2]]),[["INCR","1"],["EXPIRE","1"],["INCR","2"],["EXPIRE","2"]]);
+ assert.equal((first[1].match(/redis\.call/g)??[]).length,4);
+ assert.match(first[1],/if g==1 then redis\.call\('EXPIRE',KEYS\[1\],60\) end/);
+ assert.match(first[1],/if a==1 then redis\.call\('EXPIRE',KEYS\[2\],60\) end/);
+ assert.ok(first[1].indexOf('if g>30 then return 0 end')<first[1].indexOf("local a=redis.call"));
+ assert.match(first[1],/if a>5 then return 0 end; return 1$/);
+ assert.doesNotMatch(first[1],/FLUSHDB|FLUSHALL|SCAN|KEYS\s+|DEL|UNLINK|SET|KEYS\[3\]/i);
+});
+
+test("shared limiter fixed-window model expires keys and bounds account creation after exhaustion",async()=>{
+ // The emitted Lua contract is checked above. This model verifies client behavior
+ // at policy boundaries; it is not a live Redis/Lua execution or provider proof.
+ const config=configuration.authConfiguration(productionEnv);let time=0;const states=new Map();
+ const atomic=async(_url,init)=>{
+   const c=JSON.parse(init.body);assert.equal(c[0],"EVAL");
+   for(const [key,value]of states)if(value.expires<=time)states.delete(key);
+   const incr=key=>{let entry=states.get(key);if(!entry){entry={count:0,expires:time+60000};states.set(key,entry);}return ++entry.count;};
+   if(incr(c[3])>30)return Response.json({result:0});
+   return Response.json({result:incr(c[4])<=5?1:0});
+ };
+ const same=await Promise.all(Array.from({length:8},()=>sharedAuthLimit(config,"same@offline.invalid",atomic)));assert.equal(same.filter(Boolean).length,5);
+ const rest=await Promise.all(Array.from({length:23},(_,i)=>sharedAuthLimit(config,`account-${i}@offline.invalid`,atomic)));assert.equal(rest.filter(Boolean).length,22);
+ const bounded=states.size;assert.equal(bounded,24);
+ for(let i=0;i<100;i++)assert.equal(await sharedAuthLimit(config,`blocked-${i}@offline.invalid`,atomic),false);
+ assert.equal(states.size,bounded);assert.ok([...states.values()].every(v=>v.expires===60000));
+ time=59999;assert.equal(await sharedAuthLimit(config,"last@offline.invalid",atomic),false);assert.equal(states.size,bounded);
+ time=60000;assert.equal(await sharedAuthLimit(config,"same@offline.invalid",atomic),true);assert.equal(states.size,2);assert.ok([...states.values()].every(v=>v.expires===120000));
+});
+
+test("shared Redis rejects quota/auth/stream failures without retries or development fallback",async()=>{
+ const config=configuration.authConfiguration(productionEnv);
+ const failures=[()=>new Response("quota",{status:429}),()=>new Response("denied",{status:403}),()=>Response.json({error:"monthly quota exceeded"}),()=>{throw new DOMException("offline timeout","TimeoutError");},()=>new Response("{\"result\":1}",{headers:{"Content-Length":"1025"}}),()=>new Response(new ReadableStream({start(controller){controller.error(new Error("offline interrupted body"));}})),()=>new Response(new ReadableStream({start(controller){controller.enqueue(new Uint8Array(1025));controller.close();}}))];
+ for(const fail of failures){let calls=0;assert.equal(await sharedAuthLimit(config,"person@offline.invalid",async()=>{calls++;return fail();}),false);assert.equal(calls,1);}
+ let calls=0;assert.equal(await sharedAuthLimit({...config,production:undefined},"person@offline.invalid",async()=>{calls++;return Response.json({result:1});}),false);assert.equal(calls,0);
+});
+
 test("verification email uses fixed HTTPS provider and fragment token without logging or URL credentials",async()=>{
  const config=configuration.authConfiguration(productionEnv);let captured;
  await sendAuthVerification(config,"person@offline.invalid","offline.signed.token",async(url,init)=>{captured={url,init};return Response.json({id:"offline"})});
@@ -167,20 +216,13 @@ test("verification email uses fixed HTTPS provider and fragment token without lo
  await assert.rejects(()=>sendAuthVerification(config,"person@offline.invalid","offline.token",async()=>new Response("PRIVATE_PROVIDER_RESPONSE",{status:403})),e=>e.message==="EMAIL_DELIVERY_UNAVAILABLE");
  let calls=0;await assert.rejects(()=>sendAuthVerification(config,"bad\r\nrecipient","token",async()=>{calls++;throw Error()}));assert.equal(calls,0);
 });
-test("installed production Better Auth requires verification, rejects forged/expired links and supports secure login logout",async()=>{
- const store={user:[],account:[],session:[],verification:[]},config=configuration.authConfiguration(productionEnv);let verification;
- const options=authOptions(config);const auth=betterAuth({...options,emailVerification:{...options.emailVerification,sendVerificationEmail:async value=>{verification=value}},database:memoryAdapter(store),rateLimit:{enabled:false}});
- const body={name:"Production Offline Tester",email:"production@offline.invalid",password:"synthetic production passphrase"};
- const registration=await auth.api.signUpEmail({body});assert.equal(registration.user.emailVerified,false);assert.equal(registration.token,null);assert.equal(store.session.length,0);assert.ok(verification?.token);
- await assert.rejects(()=>auth.api.signInEmail({body:{email:body.email,password:body.password}}));
- await assert.rejects(()=>auth.api.verifyEmail({query:{token:"forged.fake.token"}}));assert.equal(store.user[0].emailVerified,false);
- const {createEmailVerificationToken}=await import('better-auth/api');
- const expired=await createEmailVerificationToken(config.secret,body.email,undefined,-1,{userId:registration.user.id});await assert.rejects(()=>auth.api.verifyEmail({query:{token:expired}}));
- await auth.api.verifyEmail({query:{token:verification.token}});assert.equal(store.user[0].emailVerified,true);assert.equal(store.session.length,0);
- const duplicate=await auth.api.signUpEmail({body});assert.equal(duplicate.token,null);
- const response=await auth.api.signInEmail({body:{email:body.email,password:body.password},asResponse:true});assert.equal(response.status,200);assert.match(response.headers.get('set-cookie'),/Secure/);assert.match(response.headers.get('set-cookie'),/HttpOnly/i);const cookie=response.headers.get('set-cookie').split(';')[0];
- const headers=new Headers({cookie});assert.ok(await auth.api.getSession({headers,query:{disableCookieCache:true}}));await auth.api.signOut({headers});assert.equal(await auth.api.getSession({headers,query:{disableCookieCache:true}}),null);
- store.user[0].emailVerified=false;await assert.rejects(()=>auth.api.signInEmail({body:{email:body.email,password:body.password}}));
+test("production password registration and sign-in stay disabled with no verification email",async()=>{
+ const store={user:[],account:[],session:[],verification:[]},config=configuration.authConfiguration(productionEnv);
+ const options=authOptions(config);assert.equal(options.emailAndPassword.enabled,false);assert.equal(options.emailVerification.sendOnSignUp,false);
+ const auth=betterAuth({...options,database:memoryAdapter(store),rateLimit:{enabled:false}});
+ await assert.rejects(()=>auth.api.signUpEmail({body:{name:"Offline",email:"offline@offline.invalid",password:"offline-only-passphrase"}}));
+ await assert.rejects(()=>auth.api.signInEmail({body:{email:"offline@offline.invalid",password:"offline-only-passphrase"}}));
+ assert.equal(store.user.length,0);assert.equal(store.session.length,0);
 });
 
 // Execute the real entry-point actions against inert request/services to test CSRF and limiter order.
@@ -198,21 +240,20 @@ for(const [source,name]of [["app/auth-actions.ts","auth"],["app/verify-email/act
 }
 const entry=await import(pathToFileURL(resolve(entryDir,"auth.mjs")).href),verificationEntry=await import(pathToFileURL(resolve(entryDir,"verify.mjs")).href),{state:entryState}=await import(pathToFileURL(resolve(entryDir,"runtime.mjs")).href);
 const form=values=>{const f=new FormData();for(const[k,v]of Object.entries(values))f.set(k,v);return f};
-test("real auth actions reject foreign origin and limiter denial before auth; registration awaits email",async()=>{
+test("production password actions do nothing; local actions retain origin and limiter protection",async()=>{
  const body={name:"Offline entry",email:"entry@offline.invalid",password:"offline passphrase entry",confirmPassword:"offline passphrase entry"};
- entryState.origin="https://hostile.invalid";entryState.calls=[];assert.ok((await entry.signUp({},form(body))).error);assert.deepEqual(entryState.calls,[]);
+ entryState.production=true;entryState.calls=[];assert.ok((await entry.signUp({},form(body))).error);assert.ok((await entry.signIn({},form(body))).error);assert.deepEqual(entryState.calls,[]);
+ entryState.production=false;entryState.origin="https://hostile.invalid";assert.ok((await entry.signUp({},form(body))).error);assert.deepEqual(entryState.calls,[]);
  entryState.origin="https://support.example.com";entryState.allowed=false;assert.ok((await entry.signUp({},form(body))).error);assert.deepEqual(entryState.calls,["limit"]);
- entryState.allowed=true;entryState.calls=[];assert.ok((await entry.signUp({},form(body))).success);assert.deepEqual(entryState.calls,["limit","signup"]);
+ entryState.allowed=true;entryState.calls=[];await assert.rejects(()=>entry.signUp({},form(body)),/REDIRECT:\/app/);assert.deepEqual(entryState.calls,["limit","signup"]);
  entryState.calls=[];await assert.rejects(()=>entry.signIn({},form({email:body.email,password:body.password})),/REDIRECT:\/app/);assert.deepEqual(entryState.calls,["limit","signin"]);
- entryState.calls=[];await assert.rejects(()=>entry.signOut(),/REDIRECT:\/sign-in/);assert.deepEqual(entryState.calls,["signout"]);
+ entryState.calls=[];await assert.rejects(()=>entry.signOut(),/REDIRECT:\/sign-in/);assert.deepEqual(entryState.calls,["signout"]);entryState.production=true;
 });
-test("real verification and resend actions enforce origin payload and shared rate limits",async()=>{
- entryState.origin="https://hostile.invalid";entryState.calls=[];assert.ok((await verificationEntry.verifyEmail({},form({token:"synthetic.token"}))).error);assert.deepEqual(entryState.calls,[]);
- entryState.origin="https://support.example.com";entryState.allowed=false;assert.ok((await verificationEntry.verifyEmail({},form({token:"synthetic.token"}))).error);assert.deepEqual(entryState.calls,["limit"]);
- entryState.allowed=true;entryState.calls=[];assert.ok((await verificationEntry.verifyEmail({},form({token:"synthetic.token",callbackURL:"https://hostile.invalid"}))).error);assert.deepEqual(entryState.calls,[]);
- assert.ok((await verificationEntry.verifyEmail({},form({token:"synthetic.token"}))).success);assert.deepEqual(entryState.calls,["limit","verify"]);
- entryState.calls=[];assert.ok((await verificationEntry.resendVerification({},form({email:"person@offline.invalid"}))).success);assert.deepEqual(entryState.calls,["limit","resend"]);
- entryState.production=false;entryState.calls=[];assert.ok((await verificationEntry.verifyEmail({},form({token:"synthetic.token"}))).error);assert.deepEqual(entryState.calls,[]);entryState.production=true;
+
+test("verification and resend actions stay inert in the Google-only release",async()=>{
+ entryState.calls=[];
+ for(const production of [true,false]){entryState.production=production;assert.ok((await verificationEntry.verifyEmail({},form({token:"synthetic.token"}))).error);assert.ok((await verificationEntry.resendVerification({},form({email:"person@offline.invalid"}))).error);}
+ assert.deepEqual(entryState.calls,[]);entryState.production=true;
 });
 
 test("direct public verification and resend routes stay unmounted",()=>{for(const path of ["/api/auth/verify-email","/api/auth/send-verification-email"])for(const method of ["GET","POST"])assert.equal(request.publicAuthRoute(method,path,""),false);});

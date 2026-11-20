@@ -18,7 +18,7 @@ export async function getAuthenticatedUser(): Promise<AuthenticatedUser | null> 
   try {
     const session = await getAuth().api.getSession({ headers: requestHeaders, query: { disableCookieCache: true, disableRefresh: true } });
     if (!isUsableSession(session) || !session) return null;
-    return await getDb().user.findFirst({ where: { id: session.user.id, deletedAt: null, ...(authConfiguration().production ? { emailVerified: true } : {}) }, select: { id: true, name: true, email: true } });
+    return await getDb().user.findFirst({ where: { id: session.user.id, deletedAt: null, ...(authConfiguration().production ? { emailVerified: true, accounts: { some: { providerId: "google" } } } : {}) }, select: { id: true, name: true, email: true } });
   } catch { throw new Error("Account access is temporarily unavailable. Please try again."); }
 }
 export async function requireAuthenticatedUser(): Promise<AuthenticatedUser> {

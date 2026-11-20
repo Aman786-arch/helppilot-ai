@@ -5,6 +5,10 @@ boundaries, see [Public showcase deployment](docs/public-showcase-deployment.md)
 For the new opt-in verified account/workspace implementation, see
 [Production authentication Phase 1](docs/production-auth-phase-1.md).
 Historical phase notes below do not enable hosted authentication or messaging.
+The current production auth implementation is Google-only, with signed verified-email
+checks and account linking disabled. Email/password remains local-only. Exact Google
+Cloud setup and offline test results are in the production-auth guide above; no
+hosted configuration or deployment is included in this implementation.
 
 A customer support product built in the existing Next.js App Router project. The redesigned frontend and six fictional fixtures remain unchanged. Phase 2A adds an offline PostgreSQL/Prisma foundation; the interactive demo still uses React memory only and needs no database URL. CommerceHub and GateFlow are outside this work.
 
