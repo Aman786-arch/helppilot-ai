@@ -32,9 +32,13 @@ export function AgentReplyForm({ workspaceId, conversationId, suggestionsEnabled
     return () => { attempt.current?.(); window.removeEventListener("offline", disconnect); window.removeEventListener("pagehide", leave); };
   }, []);
   const reply = useRef<HTMLTextAreaElement>(null);
+  const replyRequest = useRef<{ content: string; id: string } | null>(null);
   const [state, action, pending] = useActionState(async (previous: SupportFormState, form: FormData) => {
+    const submitted = String(form.get("content") ?? "");
+    if (replyRequest.current?.content !== submitted) replyRequest.current = { content: submitted, id: crypto.randomUUID() };
+    form.set("requestId", replyRequest.current.id);
     const result = await sendReply(workspaceId, conversationId, previous, form);
-    if (result.success) { setContent(""); setSuggestion({}); } return result;
+    if (result.success) { replyRequest.current = null; setContent(""); setSuggestion({}); } return result;
   }, {});
   function suggest() {
     if (suggesting) return;

@@ -1,5 +1,10 @@
 # Phase 3B: offline customer chat implementation
 
+Historical phase record. Current production-preparation behavior and grant/Redis
+requirements are documented in [production customer messaging](production-customer-messaging.md).
+The verified loopback launcher now supports local chat; production/preview gates
+remain closed. Historical infrastructure blockers below were resolved separately.
+
 Customer UI, dependency-injected Prisma services, a security protocol adapter and isolated tests are implemented. **Live customer chat is disabled in every environment.** No Neon branch, role, credential, migration, application record or existing application route was modified by this implementation.
 
 ## Absolute HTTP boundary
@@ -23,9 +28,9 @@ The component suite generates `artifacts/guest-chat-ui/preview.html` from the ac
 
 - Tokens are 32 random bytes, canonical base64url, stored only as SHA-256 digests. No tokens enter DTOs, JSON, logs or URLs. Only the protocol's HttpOnly cookie can carry a raw credential.
 - A bounded ten-minute pending-issuance map binds each start nonce to its workspace slug/digest. Arbitrary browser-chosen tokens cannot create a conversation. Pending entries are removed after successful activation; persisted start retries work after nonce expiration.
-- Workspace IDs are resolved by validated canonical slug. Every access locks the tenant-scoped grant, checks finite timestamps, a maximum seven-day lifetime, expiration and revocation, then verifies its exact workspace/conversation/customer relation. URL IDs, email claims and browser sender fields do not authorize access.
+- Workspace IDs are resolved by validated canonical slug. Every access takes the token-scoped transaction advisory lock before reading the grant, checks finite timestamps, a maximum seven-day lifetime, expiration and revocation, then verifies its exact workspace/conversation/customer relation. URL IDs, email claims and browser sender fields do not authorize access.
 - Creation atomically inserts a new customer, conversation, grant and first CUSTOMER message. A server-derived customerSenderId is used with memberSenderId=null. Existing email collisions receive generic rejection; they never reuse or mutate another customer or expose history. Email ownership is not verified in this phase.
-- Token-scoped PostgreSQL transaction advisory locks serialize initial retries. Replies lock the grant FOR SHARE and the conversation FOR UPDATE, then check tenant-scoped message IDs and exact content/attribution. A duplicate is acknowledged only for the same verified message; unrelated P2002 violations produce an error. The UUID request identifier is an idempotency key, not a sender identity or access credential.
+- Token-scoped PostgreSQL transaction advisory locks serialize issuance, retries and access. Grant reads occur in a separate statement after the lock; replies then lock the conversation FOR UPDATE and check tenant-scoped message IDs and exact content/attribution. Operator revocation must acquire the same token-hash transaction advisory lock before updating; arbitrary SQL does not honor advisory locks. No guest-grant UPDATE privilege is required. See production-customer-messaging.md for the mandatory operator protocol and offline interleaving evidence. A duplicate is acknowledged only for the same verified message; unrelated P2002 violations produce an error. The UUID request identifier is an idempotency key, not a sender identity or access credential.
 - A customer follow-up reopens RESOLVED to OPEN and clears resolvedAt, atomically with message/activity updates. Other statuses are retained. Existing agent services continue writing AGENT messages to the same Message table.
 - History selects at most 51 rows, returns the newest 50 in chronological order, and uses `(createdAt,id)` keysets for older pages. DTOs contain display data, not grant hashes or internal customer/conversation IDs.
 

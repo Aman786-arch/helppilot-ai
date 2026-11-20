@@ -1,7 +1,7 @@
 import "server-only";
 import type { Prisma, PrismaClient } from "../generated/prisma/client";
 import { AccessDeniedError, assertWorkspaceMembership, isUuid, type WorkspacePermission } from "../auth/policy";
-import { conversationInput, customerInput, messageInput, statusInput, supportStatuses, SupportInputError } from "../../support-validation";
+import { conversationInput, customerInput, messageInput, statusInput, supportStatuses, supportRecord, SupportInputError, SupportLimitedError } from "../../support-validation";
 import { decodeSupportCursor, encodeSupportCursor } from "./cursor";
 
 function uuid(value: string) { if (typeof value !== "string" || !isUuid(value)) throw new AccessDeniedError(); return value.toLowerCase(); }
@@ -9,8 +9,8 @@ const customerSelect = { id: true, name: true, email: true, phone: true } as con
 const conversationSelect = { id: true, subject: true, status: true, priority: true, createdAt: true, updatedAt: true, resolvedAt: true, customer: { select: customerSelect } } as const;
 
 /** Factory dependencies are server-owned. Browser input never supplies the actor or role. */
-export function createSupportService(db: Pick<PrismaClient, "$transaction">, authenticate: () => Promise<{ id: string }>) {
-  async function authorized<T>(workspace: string, permission: WorkspacePermission, work: (tx: Prisma.TransactionClient, context: { workspaceId: string; memberId: string; role: string }) => Promise<T>) {
+export function createSupportService(db: Pick<PrismaClient, "$transaction">, authenticate: () => Promise<{ id: string }>, controls: { beforeMutation?: (workspace: string, actor: string) => boolean | Promise<boolean> } = {}) {
+  async function authorized<T>(workspace: string, permission: WorkspacePermission, work: (tx: Prisma.TransactionClient, context: { workspaceId: string; memberId: string; role: string }) => Promise<T>, mutation = false) {
     const identity = await authenticate();
     const workspaceId = uuid(workspace), userId = uuid(identity.id);
     return db.$transaction(async tx => {
@@ -20,6 +20,7 @@ export function createSupportService(db: Pick<PrismaClient, "$transaction">, aut
       if (!members.length) throw new AccessDeniedError();
       const record = await tx.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId, userId } }, select: { id: true, workspaceId: true, userId: true, role: true, deactivatedAt: true, user: { select: { deletedAt: true } } } });
       const member = assertWorkspaceMembership(record, userId, workspaceId, permission);
+      if (mutation && controls.beforeMutation && !await controls.beforeMutation(workspaceId, userId)) throw new SupportLimitedError();
       return work(tx, { workspaceId, memberId: member.id, role: member.role });
     }, { isolationLevel: "ReadCommitted", maxWait: 5000, timeout: 15000 });
   }
@@ -78,7 +79,7 @@ export function createSupportService(db: Pick<PrismaClient, "$transaction">, aut
       });
     },
     createCustomer(workspaceId: string, input: Record<string, unknown>) {
-      return authorized(workspaceId, "customer:manage", (tx, context) => tx.customer.create({ data: { ...customerInput(input), workspaceId: context.workspaceId }, select: customerSelect }));
+      return authorized(workspaceId, "customer:manage", (tx, context) => tx.customer.create({ data: { ...customerInput(input), workspaceId: context.workspaceId }, select: customerSelect }), true);
     },
     createConversation(workspaceId: string, input: Record<string, unknown>) {
       return authorized(workspaceId, "conversation:reply", async (tx, context) => {
@@ -94,23 +95,34 @@ export function createSupportService(db: Pick<PrismaClient, "$transaction">, aut
         const conversation = await tx.conversation.create({ data: { workspaceId: context.workspaceId, customerId, subject: data.subject }, select: { id: true } });
         if (data.content) await tx.message.create({ data: { workspaceId: context.workspaceId, conversationId: conversation.id, senderType: "AGENT", memberSenderId: context.memberId, content: data.content } });
         return conversation.id;
-      });
+      }, true);
     },
     reply(workspaceId: string, conversation: string, input: Record<string, unknown>) {
       return authorized(workspaceId, "conversation:reply", async (tx, context) => {
-        const content = messageInput(input), id = await lockConversation(tx, context.workspaceId, conversation);
+        supportRecord(input, ["content", "requestId"]);
+        const content = messageInput({ content: input.content });
+        if (input.requestId !== undefined && (typeof input.requestId !== "string" || !isUuid(input.requestId))) throw new SupportInputError({ form: "Invalid reply request." });
+        const requestId = typeof input.requestId === "string" ? input.requestId.toLowerCase() : undefined;
+        const id = await lockConversation(tx, context.workspaceId, conversation);
+        if (requestId) {
+          const existing = await tx.message.findFirst({ where: { workspaceId: context.workspaceId, conversationId: id, id: requestId }, select: { senderType: true, memberSenderId: true, customerSenderId: true, content: true } });
+          if (existing) {
+            if (existing.senderType !== "AGENT" || existing.memberSenderId !== context.memberId || existing.customerSenderId !== null || existing.content !== content) throw new SupportInputError({ form: "This reply request was already used." });
+            return;
+          }
+        }
         const current = await tx.conversation.findUnique({ where: { workspaceId_id: { workspaceId: context.workspaceId, id } }, select: { status: true } });
         if (!current) throw new AccessDeniedError();
         if (current.status === "RESOLVED") throw new SupportInputError({ content: "Reopen this conversation before replying." });
-        await tx.message.create({ data: { workspaceId: context.workspaceId, conversationId: id, senderType: "AGENT", memberSenderId: context.memberId, content } });
+        await tx.message.create({ data: { ...(requestId ? { id: requestId } : {}), workspaceId: context.workspaceId, conversationId: id, senderType: "AGENT", memberSenderId: context.memberId, customerSenderId: null, content } });
         await tx.conversation.update({ where: { workspaceId_id: { workspaceId: context.workspaceId, id } }, data: { updatedAt: new Date() } });
-      });
+      }, true);
     },
     setStatus(workspaceId: string, conversation: string, input: Record<string, unknown>) {
       return authorized(workspaceId, "conversation:resolve", async (tx, context) => {
         const status = statusInput(input), id = await lockConversation(tx, context.workspaceId, conversation);
         await tx.conversation.update({ where: { workspaceId_id: { workspaceId: context.workspaceId, id } }, data: { status, resolvedAt: status === "RESOLVED" ? new Date() : null } });
-      });
+      }, true);
     },
   };
 }

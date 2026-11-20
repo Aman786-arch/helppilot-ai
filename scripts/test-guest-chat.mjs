@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const output = resolve("artifacts/guest-chat-tests");
-for (const file of ["lib/server/local-demo-policy.ts", "lib/support-validation.ts", "lib/server/auth/policy.ts", "lib/server/support/cursor.ts", ...["security", "service", "protocol", "gate"].map(name => `lib/server/guest-chat/${name}.ts`), "app/chat/[workspaceSlug]/[operation]/route.ts"]) {
+for (const file of ["lib/server/local-demo-policy.ts", "lib/support-validation.ts", "lib/server/auth/policy.ts", "lib/server/support/cursor.ts", ...["security", "service", "protocol", "gate", "shared-controls", "production"].map(name => `lib/server/guest-chat/${name}.ts`), "app/chat/[workspaceSlug]/[operation]/route.ts"]) {
   const destination = resolve(output, file.replace(/\.ts$/, ".mjs")); mkdirSync(dirname(destination), { recursive: true });
   const compiled = ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   writeFileSync(destination, compiled.replace(/(from\s*["'])@\/([^"']+)(["'])/g, (_, a, name, b) => `${a}${pathToFileURL(resolve(output, name + ".mjs")).href}${b}`).replace(/(from\s*["'])(\.[^"']+)(["'])/g, "$1$2.mjs$3"));
@@ -21,16 +21,15 @@ const route = await load("app/chat/[workspaceSlug]/[operation]/route");
 const { GuestDenied, GuestInvalid, GuestLimited, GUEST_LIFETIME_MS } = security;
 const A = "11111111-1111-4111-8111-111111111111", B = "22222222-2222-4222-8222-222222222222";
 const CLOCK = Date.parse("2026-11-19T12:00:00.000Z");
-function fixture() {
+function fixture(sharedControls) {
   let time = CLOCK, state = { workspaces: [{ id: A, slug: "alpha-team", name: "Alpha" }, { id: B, slug: "beta-team", name: "Beta" }], customers: [], conversations: [], grants: [], messages: [] };
   let tail = Promise.resolve(), calls = 0, failure;
-  const controls = security.createGuestControls(() => time);
+  const controls = sharedControls ?? security.createGuestControls(() => time);
   const scoped = (rows, pair) => rows.find(r => r.workspaceId === pair.workspaceId && r.id === pair.id);
   const tx = {
     $queryRaw: async (strings, ...values) => {
       const sql = strings.join("?");
       if (sql.includes("pg_advisory_xact_lock")) return [{}];
-      if (sql.includes('FROM "ConversationGuestAccess"')) { assert.ok(sql.includes("FOR SHARE")); return state.grants.filter(g => g.workspaceId === values[0] && g.tokenHash === values[1]).map(g => ({ id: g.id })); }
       if (sql.includes('FROM "Conversation"')) { assert.ok(sql.includes("FOR UPDATE")); return state.conversations.filter(c => c.workspaceId === values[0] && c.id === values[1]).map(c => ({ id: c.id })); }
       assert.fail("Unexpected SQL in mock");
     },
@@ -63,9 +62,10 @@ function fixture() {
   } };
   const service = createGuestService(db, { now: () => time, canStart: (slug, hash) => controls.canStart(slug, hash) });
   const startData = () => ({ name: "  Customer One  ", email: "  ONE@offline.invalid ", subject: "A question", content: "Hello from the customer", requestId: randomUUID() });
-  async function started(slug = "alpha-team", override = {}) { const token = controls.issue(slug), data = { ...startData(), ...override }; await service.start(slug, token, data); return { token, data }; }
-  return { service, controls, started, startData, state: () => state, calls: () => calls, fail: value => { failure = value; }, tick: delta => { time += delta; }, now: () => time };
+  async function started(slug = "alpha-team", override = {}) { const token = await controls.issue(slug), data = { ...startData(), ...override }; await service.start(slug, token, data); return { token, data }; }
+  return { service, controls, db, started, startData, state: () => state, calls: () => calls, fail: value => { failure = value; }, tick: delta => { time += delta; }, now: () => time };
 }
+export { fixture, load };
 
 test("256-bit opaque credentials are canonical and SHA-256 digests reveal no token", () => {
   const values = new Set(Array.from({ length: 100 }, () => security.issueGuestToken())); assert.equal(values.size, 100);

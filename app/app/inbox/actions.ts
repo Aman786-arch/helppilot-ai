@@ -8,7 +8,7 @@ import { AuthenticationRequiredError } from "@/lib/server/auth/session";
 import { AccessDeniedError } from "@/lib/server/auth/policy";
 import { authConfiguration } from "@/lib/server/auth/configuration";
 import { formInput, trustedOrigin } from "@/lib/server/auth/request-policy";
-import { SupportInputError, type SupportFormState } from "@/lib/support-validation";
+import { SupportInputError, SupportLimitedError, type SupportFormState } from "@/lib/support-validation";
 
 async function checkedForm(form: FormData) {
   if (!trustedOrigin((await headers()).get("origin"), authConfiguration().baseURL)) throw new AccessDeniedError();
@@ -16,6 +16,7 @@ async function checkedForm(form: FormData) {
 }
 function failure(error: unknown): SupportFormState {
   if (error instanceof AuthenticationRequiredError) redirect("/sign-in");
+  if (error instanceof SupportLimitedError) return { error: error.message };
   if (error instanceof SupportInputError) return { error: error.message, fields: error.fields };
   if (error instanceof AccessDeniedError) return { error: "This action is not permitted. Refresh the inbox and check your workspace selection." };
   if (error && typeof error === "object" && "code" in error && error.code === "P2002") return { error: "These customer details already exist in this workspace. Choose the existing customer." };

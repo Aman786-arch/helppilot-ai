@@ -1,6 +1,7 @@
 export const supportStatuses = ["OPEN", "PENDING", "RESOLVED"] as const;
 export type SupportStatus = typeof supportStatuses[number];
 export type SupportFormState = { error?: string; fields?: Record<string, string>; success?: string };
+export class SupportLimitedError extends Error { constructor() { super("Please wait a minute before making more changes."); } }
 export class SupportInputError extends Error {
   constructor(public fields: Record<string, string>) { super("Check the supplied support details."); }
 }

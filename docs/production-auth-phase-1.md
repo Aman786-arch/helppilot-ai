@@ -1,5 +1,82 @@
 # Production SaaS Phase 1: verified accounts and company workspaces
 
+## Customer messaging preparation (2026-11-20; production guest gate remains off)
+
+The final gate implementation pins the read-only-verified acceptance workspace
+UUID 4316267b-4bb0-43d5-9242-a9442171eb4e and canonical slug
+helppilot-acceptance-test-20261120. The shared policy protects page, token issuance,
+HTTP operations and hosted service calls. Three exact Production controls are
+documented in production-customer-messaging.md and default off. This task did not
+configure any production control.
+No production activation, deployment, database mutation or release commit occurred.
+
+The user confirmed successful Google login, one production workspace, real inbox
+access and persistence after refresh. The next offline change reuses that deployed
+foundation; it does not repeat account/workspace acceptance or create records.
+
+See [production customer messaging](production-customer-messaging.md) for shared
+Upstash guest/agent admission, expiring shared pending nonces, canonical HTTPS
+cookies, retry protections, the exact proposed additional column grants and a
+bounded activation procedure. No grants, migration, provider configuration,
+deployment, guest-chat activation or production AI call was made for this change.
+
+## Minimum production agent-inbox grants completed (2026-11-20)
+
+PASS. The separately authorized database-only correction applied these three
+statements in one controlled grant transaction to helppilot_prod_app_runtime:
+
+```sql
+GRANT SELECT ON TABLE public."Conversation", public."Message"
+  TO "helppilot_prod_app_runtime";
+GRANT SELECT ("id", "workspaceId", "name", "email", "phone")
+  ON TABLE public."Customer" TO "helppilot_prod_app_runtime";
+GRANT UPDATE ("updatedAt") ON TABLE public."WorkspaceMember"
+  TO "helppilot_prod_app_runtime";
+```
+
+Fresh Neon project/branch/endpoint/database owner metadata, SQL owner/writer
+identity and client certificate-chain/hostname verification passed. Both migration
+checksums/ledger and the complete prior five-table effective grant matrix matched
+before any GRANT. An initial local helper assertion error stopped before writes;
+it was corrected and reconciled read-only before the first grant transaction.
+
+The existing support service query options were passed through the installed
+Prisma 7.10.1 compiler using a synthetic offline driver. Its inbox/search,
+customer relation and message queries need exactly the five Customer columns
+above; no table-wide Customer SELECT or Customer timestamp access was granted.
+
+PostgreSQL 18 requires UPDATE on at least one column for FOR SHARE. This was also
+verified independently with the actual runtime role: the existing membership
+locking query with a constant-false predicate failed with SQLSTATE 42501 before
+the grant and returned zero rows successfully after it. Only updatedAt can now be
+updated; this is real timestamp-update capability, not a lock-only privilege.
+Role, workspace/user IDs, deactivatedAt and other membership columns remain denied
+for UPDATE. No row was updated by this operation.
+
+Exact effective privileges and all public table/column ACLs were checked before
+COMMIT and afterward. The only ACL additions were eight entries implementing the
+three statements above. Unrelated permissions, all existing role attributes/LOGIN,
+memberships, ownership, database/schema privileges, grant options and default
+grants remained unchanged. Both older restricted roles remain NOLOGIN.
+
+Post-COMMIT verification used a separately authenticated, certificate-verified
+runtime connection: exact privilege comparison; four EXPLAIN checks of actual
+Prisma-compiled SQL; zero-row membership lock; denied Customer createdAt/updatedAt
+reads; denied migration-ledger access. No application rows were read or written.
+Focused offline support/tenant/backend/Google tests: 41 passed; three additional
+grant-policy tests passed. Operation helpers and sanitized receipts remain ignored
+under artifacts/production-inbox-grants. No commit, deployment, Vercel setting,
+credential, schema, customer-chat or AI change was made.
+
+This section extends the historical five-table runtime creation matrix below.
+Do not rerun that creation/narrowing operation: its strict original matrix
+intentionally no longer represents the complete current runtime rights.
+Google login -> one synthetic workspace -> inbox acceptance can resume under
+separate authorization. This correction did not start Google OAuth or create an
+account/session/workspace. Inbox/customer/message write privileges remain denied.
+
+Reference: [PostgreSQL 18 SELECT privileges and locking clauses](https://www.postgresql.org/docs/18/sql-select.html).
+
 ## Reviewed source finalization (2026-11-20)
 
 The Google-only auth implementation, shared Redis namespace, reviewed database

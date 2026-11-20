@@ -7,11 +7,12 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 mkdirSync("artifacts/guest-chat-ui",{recursive:true});
+writeFileSync(resolve("artifacts/guest-chat-ui/polling.mjs"),ts.transpileModule(readFileSync("lib/guest-polling.ts","utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText);
 const file=resolve("artifacts/guest-chat-ui/customer-chat.mjs");
 for(const name of ["customer-chat","start-fields"]){
   const source=readFileSync(`components/customer-chat/${name}.tsx`,"utf8");
   const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  writeFileSync(resolve(`artifacts/guest-chat-ui/${name}.mjs`),compiled.replace(/^import ["'][^"']+\.css["'];?$/gm,"").replaceAll('"./start-fields"','"./start-fields.mjs"').replaceAll('"next/link"','"next/link.js"'));
+  writeFileSync(resolve(`artifacts/guest-chat-ui/${name}.mjs`),compiled.replace(/^import ["'][^"']+\.css["'];?$/gm,"").replaceAll('"./start-fields"','"./start-fields.mjs"').replaceAll('"next/link"','"next/link.js"').replaceAll('"@/lib/guest-polling"','"./polling.mjs"'));
 }
 const {CustomerChat,ChatHistory}=await import(pathToFileURL(file).href);
 const {NewCustomerFields}=await import(pathToFileURL(resolve("artifacts/guest-chat-ui/start-fields.mjs")).href);
@@ -27,6 +28,10 @@ writeFileSync("artifacts/guest-chat-ui/preview.html",`<!doctype html><html lang=
 test("customer UI renders honest loading and local synthetic-demo messaging without credentials",()=>{
   const html=renderToStaticMarkup(React.createElement(CustomerChat,{workspaceSlug:"alpha-team"}));
   assert.ok(html.includes("Local development")); assert.ok(html.includes("synthetic demo")); assert.ok(html.includes('role="status"')); assert.ok(!html.includes("hp_guest_"));
+});
+test("controlled production UI does not claim to be a local demo",()=>{
+  const html=renderToStaticMarkup(React.createElement(CustomerChat,{workspaceSlug:"helppilot-acceptance-test-20261120",production:true}));
+  assert.match(html,/Controlled customer chat test/);assert.ok(!html.includes("Local development"));
 });
 test("new-customer form has accessible contact, subject and bounded first-message fields",()=>{
   const html=renderToStaticMarkup(React.createElement(NewCustomerFields,{busy:false}));

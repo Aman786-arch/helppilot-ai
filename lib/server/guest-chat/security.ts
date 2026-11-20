@@ -7,6 +7,14 @@ export const GUEST_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 export class GuestDenied extends Error { constructor() { super("Chat access is unavailable."); } }
 export class GuestInvalid extends Error { constructor() { super("Check your details and message, then try again."); } }
 export class GuestLimited extends Error { constructor() { super("Please wait before trying again."); } }
+export type GuestOperation = "session" | "start" | "messages";
+export type GuestControls = {
+  distributed?: true;
+  attempt(operation: GuestOperation, key?: string, write?: boolean, slug?: string): void | Promise<void>;
+  issue(slug: string): string | Promise<string>;
+  canStart(slug: string, digest: string): boolean | Promise<boolean>;
+  activated(slug: string, digest: string): void | Promise<void>;
+};
 export function workspaceSlug(value: string) {
   if (typeof value !== "string" || value.length < 3 || value.length > 63 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw new GuestDenied();
   return value;

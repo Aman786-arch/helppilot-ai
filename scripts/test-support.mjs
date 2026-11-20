@@ -72,14 +72,29 @@ function store(options = {}) {
         async update({ where, data }) { if (options.failUpdate) throw new Error("synthetic update failure"); const row = scoped(draft.conversations, where.workspaceId_id); assert.ok(row); Object.assign(row, data); if (!data.updatedAt) row.updatedAt = new Date(); return row; },
       },
       message: {
-        async create({ data }) { if (options.failMessage) throw new Error("synthetic message failure"); const row = { ...data, id: randomUUID(), createdAt: new Date(), memberSender: { user: { name: "Offline Agent" } } }; draft.messages.push(row); return row; },
+        async create({ data }) { if (options.failMessage) throw new Error("synthetic message failure"); const id=data.id??randomUUID();if(draft.messages.some(m=>m.id===id))throw{code:'P2002'};const row = { ...data, id, createdAt: new Date(), memberSender: { user: { name: "Offline Agent" } } }; draft.messages.push(row); return row; },
+        async findFirst({where}) {assert.ok(where.workspaceId&&where.conversationId&&where.id);return draft.messages.find(m=>m.workspaceId===where.workspaceId&&m.conversationId===where.conversationId&&m.id===where.id)??null;},
         async findMany({ where, orderBy, take }) { assert.ok(where.workspaceId && where.conversationId); assert.deepEqual(orderBy, [{ createdAt: "desc" }, { id: "desc" }]); assert.ok([12, 51].includes(take)); return draft.messages.filter(m => m.conversationId === where.conversationId && match(m, where, draft)).sort((a,b) => b.createdAt-a.createdAt || b.id.localeCompare(a.id)).slice(0,take); },
       },
     };
     const result = await work(tx); state = draft; return result;
   } };
-  return { state: () => state, edit: work => work(state), calls, service: createSupportService(db, async () => { if (options.anonymous) throw new Error("offline missing session"); return { id: options.actor ?? userA }; }) };
+  return { state: () => state, edit: work => work(state), calls, service: createSupportService(db, async () => { if (options.anonymous) throw new Error("offline missing session"); return { id: options.actor ?? userA }; },{beforeMutation:options.beforeMutation}) };
 }
+
+test('distributed admission runs after tenant authorization, before every mutation, and never blocks reads',async()=>{
+ let attempts=0;const s=store({beforeMutation:async(workspace,actor)=>{assert.equal(workspace,A);assert.equal(actor,userA);attempts++;return false;}});
+ await s.service.list(A);assert.equal(attempts,0);await assert.rejects(s.service.reply(B,conversationB,{content:'denied'}),AccessDeniedError);assert.equal(attempts,0);
+ for(const work of [()=>s.service.reply(A,conversationA,{content:'denied'}),()=>s.service.setStatus(A,conversationA,{status:'RESOLVED'}),()=>s.service.createCustomer(A,{name:'No',email:'no@offline.invalid'}),()=>s.service.createConversation(A,{customerMode:'existing',customerId:customerA,subject:'No'})])await assert.rejects(work,validation.SupportLimitedError);
+ assert.equal(attempts,4);assert.equal(s.state().messages.length,0);assert.equal(s.state().customers.length,2);assert.equal(s.state().conversations.length,2);
+ const outage=store({beforeMutation:async()=>{throw Error('OFFLINE_REDIS_OUTAGE');}});await assert.rejects(outage.service.reply(A,conversationA,{content:'denied'}));assert.equal(outage.state().messages.length,0);
+});
+
+test('agent identical request retries append once; changed payload, sender or tenant replays are rejected',async()=>{
+ const s=store(),id=randomUUID(),input={content:'One agent reply',requestId:id};await s.service.reply(A,conversationA,input);await s.service.reply(A,conversationA,input);assert.equal(s.state().messages.length,1);
+ await assert.rejects(s.service.reply(A,conversationA,{...input,content:'Changed replay'}),validation.SupportInputError);await assert.rejects(s.service.reply(B,conversationB,input),AccessDeniedError);
+ s.edit(d=>{d.messages[0].senderType='CUSTOMER';});await assert.rejects(s.service.reply(A,conversationA,input),validation.SupportInputError);assert.equal(s.state().messages.length,1);
+});
 test("anonymous calls fail before a database transaction", async () => { const s=store({anonymous:true}); await assert.rejects(s.service.list(A)); assert.equal(s.calls.length,0); });
 test("empty workspaces return an empty page, and customer search remains tenant scoped",async()=>{const s=store();s.edit(d=>{d.conversations=d.conversations.filter(c=>c.workspaceId!==A);});assert.deepEqual(await s.service.list(A),{items:[],next:null});assert.equal((await s.service.customers(A,"Customer B")).length,0);assert.equal((await s.service.customers(A,"a@offline.invalid"))[0].id,customerA);});
 test("cross-account/workspace selection and inactive/deleted memberships are denied", async () => {

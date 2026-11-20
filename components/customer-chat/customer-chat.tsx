@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import type { GuestHistory } from "@/lib/guest-chat";
+import { startGuestPolling } from "@/lib/guest-polling";
 import "./customer-chat.css";
 import { NewCustomerFields } from "./start-fields";
 
@@ -12,7 +13,7 @@ export function ChatHistory({ view }: { view: GuestHistory }) {
   return <ol className="guest-messages" aria-label="Conversation messages">{view.messages.map(message => <li key={message.id} className={`guest-message ${message.senderType.toLowerCase()}`}><div><strong>{message.senderName}</strong><span>{message.senderType === "AGENT" ? "Support team" : message.senderType === "CUSTOMER" ? "Customer" : "Update"}</span><time dateTime={message.createdAt}>{new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(message.createdAt))} UTC</time></div><p>{message.content}</p></li>)}</ol>;
 }
 
-export function CustomerChat({ workspaceSlug, initialView = null }: { workspaceSlug: string; initialView?: GuestHistory | null }) {
+export function CustomerChat({ workspaceSlug, initialView = null, production = false }: { workspaceSlug: string; initialView?: GuestHistory | null; production?: boolean }) {
   const [view, setView] = useState(initialView), [ready, setReady] = useState(!!initialView), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [content, setContent] = useState(""), [olderPage, setOlderPage] = useState(false), [notice, setNotice] = useState("");
   const retry = useRef<{ payload: string; id: string } | null>(null), starting = useRef(false);
@@ -46,15 +47,8 @@ export function CustomerChat({ workspaceSlug, initialView = null }: { workspaceS
   }, [request, load, initialView]);
   useEffect(() => {
     if (!hasView || busy || olderPage) return;
-    const controller = new AbortController(); let running = false, failures = 0;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible" || running || controller.signal.aborted || failures >= 3) return;
-      running = true;
-      void load(undefined, controller.signal).then(() => { failures = 0; }).catch(failure => {
-        if (!controller.signal.aborted) { failures = failure instanceof ChatRequestError && [401,403,429].includes(failure.status) ? 3 : failures + 1; if (failures >= 3) setNotice("Updates paused. Refresh messages to reconnect."); }
-      }).finally(() => { running = false; });
-    }, 5000);
-    return () => { clearInterval(timer); controller.abort(); };
+    return startGuestPolling(signal => load(undefined, signal), () => setNotice("Updates paused. Refresh messages to reconnect."),
+      failure => failure instanceof ChatRequestError && [401, 403, 429].includes(failure.status));
   }, [hasView, busy, olderPage, load]);
   function idFor(payload: string) {
     if (retry.current?.payload !== payload) retry.current = { payload, id: crypto.randomUUID() };
@@ -77,7 +71,7 @@ export function CustomerChat({ workspaceSlug, initialView = null }: { workspaceS
     } catch (failure) { setError(chatError(failure)); }
     finally { starting.current = false; setBusy(false); }
   }
-  return <main className="guest-chat"><header className="guest-header"><Link href="/" className="guest-brand">HelpPilot<span> AI</span></Link><span className="guest-development">Local development · synthetic demo</span></header><section className="guest-card" aria-busy={busy}>
+  return <main className="guest-chat"><header className="guest-header"><Link href="/" className="guest-brand">HelpPilot<span> AI</span></Link><span className="guest-development">{production ? "Controlled customer chat test" : "Local development · synthetic demo"}</span></header><section className="guest-card" aria-busy={busy}>
     <div className="guest-heading"><p className="guest-eyebrow">{view?.workspaceName ?? "CUSTOMER SUPPORT"}</p><h1>{view?.subject ?? "A little help, right here."}</h1><p>{view ? `Chatting as ${view.customerName}` : "Tell us what you need. Keep the conversation together."}</p>{view && <span className="guest-status">{view.status.toLowerCase()}</span>}</div>
     {error && <div className="guest-error" role="alert">{error}</div>}{notice && <p className="guest-notice" role="status">{notice}</p>}
     {!ready ? <div className="guest-loading" role="status">{error ? "Chat is currently unavailable." : "Preparing a private chat session…"}</div> : !view ? <form className="guest-start" onSubmit={start}><NewCustomerFields busy={busy} /></form> : <><div className="guest-history-controls">{view.older && <button type="button" className="button button-outline" disabled={busy} onClick={() => { setBusy(true); void load(view.older!).catch(() => setError("Unable to load earlier messages.")).finally(() => setBusy(false)); }}>Earlier messages</button>}<button className="button button-outline" disabled={busy} onClick={() => { setBusy(true); setNotice(""); void load().catch(() => setError("Unable to refresh messages.")).finally(() => setBusy(false)); }}>{olderPage ? "Latest messages" : "Refresh messages"}</button></div>{!view.messages.length && <p className="guest-loading">No messages yet.</p>}<ChatHistory view={view} />{olderPage ? <p className="guest-hint guest-composer">Return to the latest messages to reply.</p> : <form className="guest-composer" onSubmit={reply}><label htmlFor="guest-reply">Your reply</label><textarea id="guest-reply" value={content} onChange={event => setContent(event.target.value)} disabled={busy} required rows={3} maxLength={5000} aria-describedby="guest-delivery" /><div><p id="guest-delivery" className="guest-hint">Saved messages stay in this conversation. Email notifications are not connected.</p><button className="button button-primary" disabled={busy || !content.trim()}>{busy ? "Saving…" : "Send message"}</button></div></form>}</>}
