@@ -1,5 +1,375 @@
 # Production customer messaging preparation — 2026-11-20
 
+## Current candidate: Option C — credential-authorized chat, offline 2026-11-21
+
+This section supersedes the historical Forwarded rejection/removal requirements
+below. The candidate changes the application policy; it is not deployed. Last
+observed production deployment `dpl_3jeBCKtYFQnVgLktTtAmvVGP96En` executed Proxy,
+constructed a clean override, then returned 404 with application Forwarded
+presence. Retention versus reinsertion remains unknown and is no longer an
+authorization dependency. No further provider trace is required for this design.
+
+### Exact boundary and assumptions
+
+- Keep the configured origin `https://helppilot-ai-showcase.vercel.app`, workspace
+  UUID `4316267b-4bb0-43d5-9242-a9442171eb4e` and slug
+  `helppilot-acceptance-test-20261120`. All existing production/auth/guest opt-ins
+  remain required. Missing configuration, previews and other workspaces stay denied.
+- Production transport relies on the existing Vercel HTTPS frontend, not an
+  authenticated forwarding header. Vercel documents HTTPS for every deployment,
+  non-disableable HTTP-to-HTTPS 308 redirection and preloaded HSTS for vercel.app:
+  [Encryption and TLS](https://vercel.com/docs/cdn-security/encryption).
+  This is a provider transport contract, not proof of raw header provenance.
+- Repository ingress review: package scripts use standard `next dev`/`next start`,
+  next.config.ts defines no rewrites or alternative upstream, and vercel.json only
+  contains the existing route-scoped deletion. There is no custom public server,
+  gateway/container ingress or direct database-backed guest HTTP service in the
+  application. Guest production activation requires NODE_ENV=production and
+  VERCEL_ENV=production; local demo is development/loopback only. Tests prove a
+  normal self-hosted production/preview environment cannot activate guest chat.
+  This offline review cannot inventory external infrastructure or prove that an
+  operator has not copied production secrets/configuration to another host.
+  Deployment preflight must confirm the existing Vercel project/alias and that
+  the candidate is exposed only through that frontend. Do not copy its production
+  activation configuration or credentials into a public standalone server.
+- `productionGuestAdmission` is the shared page/API policy. Page admission uses
+  Next's incoming Headers; HTTP adapter and direct protocol admission also require
+  the canonical HTTPS framework URL with no credentials or fragment. Invalid URL
+  inputs deny. Host must exactly equal the configured authority. Present
+  X-Forwarded-Host/Proto must exactly equal that authority/`https`; absent optional
+  X-Forwarded fields do not establish or negate transport. This preserves their
+  existing optional behavior. Empty, malformed, port-qualified, alternate-domain,
+  conflicting and comma/list values are denied. A missing Host is denied.
+- These are consistency/deny checks, never credentials. No claim is made about
+  duplicate wire headers discarded before the application, or HTTP/2 normalization.
+  Duplicates visible to Headers as comma lists are rejected. Matching metadata
+  cannot grant access to customer data or select a workspace. Alternate aliases
+  are not accepted as trusted origins; supplied forwarding data cannot promote them.
+- Standard Forwarded is ignored regardless of contents, including malformed,
+  duplicated, contradictory or externally supplied values. It never selects
+  authorization, tenant, redirects, trusted origin or cookie attributes. Existing
+  Proxy/edge removal remains best effort only; bypass, retention and reinsertion
+  must all have identical application admission results.
+
+### Credentials and operations (unchanged)
+
+The page is a public chat shell, not conversation authorization. Every direct
+session/start/messages operation independently runs the production admission and
+the existing protocol: exact operation URL, method restrictions, global/scoped
+distributed rate limits, bounded JSON/query/cookie parsing and stored workspace
+UUID verification. POST requires the exact configured Origin; supplied Fetch
+Metadata must be same-origin. GET messages requires same-origin Fetch Metadata,
+and any supplied Origin must match. Missing required Origin/Fetch Metadata and
+conflicting/duplicate exposed values remain denied. Origin is browser CSRF
+evidence, not authentication of arbitrary non-browser callers. No CORS is added.
+
+Public POST session can issue a bounded pending credential or acknowledge an
+existing valid credential, but never returns conversation data. A pending,
+unknown or other-tenant credential cannot read/reply. Start requires a valid
+workspace-bound pending credential (or exact authenticated persisted replay).
+Messages require an active opaque credential with hashed grant, exact
+workspace/conversation/customer binding, unexpired/unrevoked state and existing
+transaction locks. Secure, HttpOnly, SameSite=Strict, host-only, path-scoped
+cookies and fixed expiry remain unchanged. Tenant enforcement is the database
+binding, not the cookie Path. Agent session/membership checks and inbox scoping
+are unchanged, as are Google authentication, schema/grants and Redis controls.
+
+### Diagnostics and minimum production verification
+
+All fixed diagnostic identifiers and exact diagnostic path scope remain. A
+present Forwarded now yields APP_ENTRY_FWD_PRESENT followed by PAGE_AUTHORIZED
+when other page checks pass, rather than FORWARDED_HEADER_DENIED. The historical
+denial identifier remains reserved in the allowlist; it is no longer selected by
+the authority diagnostic. Conflicting independent headers still report their
+existing fixed denial stages. No request values, secrets or identifiers are logged.
+Proxy override events remain observational and confer no authorization.
+
+Offline regressions exercise actual page/route adapters and the direct production
+protocol without applying header removal. All production protocol regressions
+send conflicting externally supplied Forwarded, including lifecycle, CSRF,
+tenant replay, expiry/revocation, rate and provider-failure cases. Tests use inert
+database and Redis fixtures; synthetic credentials/messages never reach providers.
+
+After offline checks and review, separately authorize exactly one controlled CLI
+deployment to the existing project/team, with unchanged activation settings and
+preflight ingress/source verification. Prepare sanitized logs, then at most one
+plain approved-page GET (no browser script execution/session call): require HTTP
+200 and PAGE_AUTHORIZED correlated to that deployment. Forwarded presence is
+acceptable and does not itself establish trust. Stop on denial/uncertainty, without
+retry or automatic fixes. A bounded customer-to-agent conversation acceptance test
+is a separate authorization and remains unverified by offline tests or a page GET.
+
+Offline result: **PASS**. Per-suite results: 64 gate/page/route tests; 48 production
+guest tests (including the imported core security/service tests); 18 support
+authorization tests; 20 auth and 12 Google-policy tests; 18 local-demo assertions;
+5 guest UI and 5 polling tests. TypeScript, full ESLint including proxy.ts,
+production build and 67 localhost disabled-endpoint checks (45 + 22) passed.
+Build/server subprocesses received empty integration settings. An initial local
+HTTP harness readiness timeout was investigated with a sanitized local server
+that returned 200; rerunning the two HTTP suites passed without application or
+harness source changes. Results/logs are in the ignored `artifacts/option-c/`
+directory. No production GET/deployment, live database/Redis/Google/Gemini
+operation, environment-file change, commit or push occurred during this work.
+
+## Fixed-stage Proxy diagnostics — offline candidate
+
+Deployment `dpl_CixUNZF8WJfNbRVCkWA5ukiGZwvw` returned 404 with
+`FORWARDED_HEADER_DENIED`. This confirms downstream presence, but not Proxy
+execution, a skipped normalization branch, a dropped override or reinsertion.
+The following instrumentation changes no acceptance or rejection decision.
+
+New events use the existing `HP_GUEST_DIAGNOSTIC_V1` prefix and a fixed `stage`
+only. No values, URLs, cookies, tokens, request identifiers, errors or personal
+data are emitted; no diagnostic header or authorization marker is introduced.
+An allowlist rejects arbitrary event names. Scope is exactly the pinned workspace
+page and session/start/messages paths, with optional trailing slash. Unrelated
+paths emit none of the new events. Existing fixed-stage diagnostics are retained.
+The shared path predicate is identical to the reviewed normalization scope.
+
+Proxy emits `PROXY_ENTRY_FWD_PRESENT` or `PROXY_ENTRY_FWD_ABSENT` on entry for
+those paths, before existing local-demo denials. Every scoped return is covered:
+`PROXY_SCOPE_SKIPPED` means the existing local-demo guard returned or no Forwarded
+was present to normalize; `PROXY_ORIGIN_DENIED` means the existing origin equality
+failed while Forwarded was present; `PROXY_AUTHORITY_DENIED` means the existing
+independent authority predicate failed after cloning/removal. These are diagnostic
+descriptions, not new HTTP denials: the existing responses are returned unchanged.
+`PROXY_OVERRIDE_READY_NO_FORWARDED` is emitted only after constructing the actual
+NextResponse and checking that its upstream override list exists and excludes
+Forwarded, its internal Forwarded override is absent, and the clone is clean.
+The response is returned unchanged even if that diagnostic check fails. A logging
+failure also cannot change the existing decision.
+
+`APP_ENTRY_FWD_PRESENT` / `APP_ENTRY_FWD_ABSENT` are emitted at the beginning of
+every supported operation handler, including denied methods, before params,
+runtime imports or provider access. The page emits at its first existing header
+read, before the authority gate. Its earlier default-off and workspace denials
+remain earlier: diagnostics do not resolve disabled-page params or read headers
+to obtain scope. Thus disabled pages or earlier failures may have no application
+entry event. Unknown operations and other workspace paths remain silent for the
+new event family. Entry presence is recorded independently of the existing
+failure-stage precedence, which is unchanged.
+
+Interpret sequences only within a separately authorized request window and the
+correct deployment, using sanitized platform log metadata:
+
+| Case | Evidence and limit |
+| --- | --- |
+| A: possible Proxy bypass | APP_ENTRY_FWD_PRESENT without a Proxy entry event is inconclusive. Missing logs, earlier URL normalization outside the exact diagnostic scope, or instrumentation/log delivery gaps can produce that absence. Provider invocation evidence is needed to confirm bypass. |
+| B: normalization skipped | A Proxy entry event followed by SCOPE_SKIPPED, ORIGIN_DENIED or AUTHORITY_DENIED identifies the existing branch taken. Entry presence followed by downstream presence is consistent with retaining the original headers. |
+| C: clean override followed by downstream presence | PROXY_OVERRIDE_READY_NO_FORWARDED followed by APP_ENTRY_FWD_PRESENT proves a clean override was constructed and downstream still has Forwarded. It cannot alone distinguish an unapplied override from later header reinsertion; that requires a provider boundary trace. |
+| Header introduced after Proxy entry | PROXY_ENTRY_FWD_ABSENT followed by APP_ENTRY_FWD_PRESENT establishes a change across those observed boundaries, not which intermediary introduced it. |
+| Clean application entry | APP_ENTRY_FWD_ABSENT confirms absence at that entry point; PAGE_AUTHORIZED and HTTP 200 are still required to establish successful page access. |
+
+Scope restrictions intentionally prevent emitting PROXY_SCOPE_SKIPPED on unrelated
+paths; the event cannot be used to prove a rewritten path was visited. No event
+is trusted as a browser-supplied credential, identity or proof of header provenance.
+The original Host/HTTPS, CSRF, UUID/slug, tenant, token, rate and fail-closed
+Forwarded checks remain intact. No accepting parser or weaker gate is proposed.
+
+The minimum production step, only after separate authorization and successful
+offline checks, is one controlled deployment of this diagnostic snapshot and one
+plain approved-page GET with sanitized server-log access established beforehand.
+Record the fixed event sequence and status for that deployment; issue no session
+request, cookie credential, conversation or message. Stop after that observation,
+including on missing/ambiguous events; do not retry the page or relax a check.
+
+Offline readiness: PASS. The 62 gate/page/route/factory tests include four new
+diagnostic regressions for event sequences, exact scope and payload privacy,
+every operation method before disabled policy, and logging-failure isolation.
+The 47 production guest tests and focused auth/Google, local-demo, guest UI,
+polling, grant-policy, AI-disabled and migration-policy regressions passed.
+Standalone TypeScript, ESLint including root `proxy.ts`, production build and
+all 67 localhost disabled-endpoint checks passed. Integrations were emptied in
+build/server subprocesses; enabled tests use inert fixtures. No live database,
+Redis, provider, production HTTP, deployment or configuration operation occurred;
+no commit or push was made. This candidate is ready for separately authorized
+diagnostic verification, not customer messaging acceptance.
+
+## Next.js Proxy normalization candidate — offline only, 2026-11-20
+
+The existing deployment `dpl_E39mMyTaCJ3RCWAeE8SJW7EUeA26` returned 404 with a
+correlated `FORWARDED_HEADER_DENIED` event on its one approved page GET. Deployed
+source hashes matched the reviewed edge deletion rule and application gate;
+effective merged routing remained unavailable (`routes: null`). The project-level
+routing API returned zero rules. This proves header presence at the application,
+not whether the edge transform was skipped or the header was later reinserted.
+
+The existing `proxy.ts` now independently normalizes the exact pinned workspace
+page and `session`, `start`, `messages` paths, with optional trailing slash. Its
+local-demo denials still run first. The Proxy previously returned
+`NextResponse.next()` for all other traffic: authentication/session checks and
+redirects live downstream, and no existing Proxy rewrite, cookie or response-header
+logic is replaced. Other workspaces, auth, inbox and unknown paths retain that
+pass-through behavior. The existing `vercel.json` candidate is retained; Proxy
+regressions exercise the alternative without modeling or depending on that rule.
+
+For a matching path containing Forwarded, Proxy requires the framework request
+URL origin to be the pinned canonical HTTPS origin. It clones the headers,
+deletes only Forwarded, then independently requires the existing canonical Host
+and non-conflicting X-Forwarded-Host/Proto checks before forwarding the clone via
+`NextResponse.next({ request: { headers } })`. Invalid origin/authority requests
+retain the original headers and the downstream fail-closed behavior. Forwarded
+contents are never parsed, compared, trusted, logged or used for authorization.
+The request URL, method, query, body, cookies, Origin and every other header are
+preserved. Request overrides are not sent as client response headers.
+
+The [installed Next.js guide](../node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/proxy.md)
+and [official NextResponse documentation](https://nextjs.org/docs/app/api-reference/functions/next-response#next)
+support upstream request-header replacement before rendering. The authority trust
+assumption remains the existing canonical URL/Host/HTTPS metadata supplied through
+the intended deployment; no new trust marker or acceptance of client Forwarded
+values is introduced. Removal is input sanitization, not identity verification.
+All downstream production-only flags, exact UUID/slug, database identity checks,
+CSRF, tenant/token checks and rate limits remain intact. `productionGuestHeaders`
+still rejects every surviving or reintroduced Forwarded value, including after
+Proxy bypass or later platform reinsertion. Disabled/preview policy stays closed.
+
+Offline checks exercise the actual Proxy and NextRequest/NextResponse classes,
+then apply the emitted upstream override to the real page/route/factory guards
+with inert storage/provider fixtures. They cover exact path scope, all methods,
+request preservation, unrelated auth/inbox routes, local-demo restrictions,
+malformed/spoofed Forwarded, conflicting independent authority, HTTP URL denial,
+CSRF, other-workspace denial and downstream reinsertion rejection. Existing
+authentication and Google-policy regressions remain part of validation.
+
+Production effectiveness remains unproven: local Next.js behavior cannot establish
+Vercel's final header-insertion order. After offline checks pass, the minimum next
+step is separately authorized review/deployment of this exact candidate followed
+by one safe page GET with sanitized fixed-stage diagnostics and deployment/alias
+correlation. `PAGE_AUTHORIZED` plus a rendered 200 and no issued cookie establishes
+the tested page behavior; a surviving Forwarded or any new failure stage means
+STOP, without retries or gate weakening. Direct operation paths are covered
+offline; successful page verification alone does not certify their production
+behavior. No session issuance or messaging acceptance is authorized by that step.
+
+Offline readiness: PASS. All 58 actual page/route/factory/gate tests (including
+five new Proxy regressions), 47 production guest tests, existing auth/Google,
+local-demo, guest UI/polling, grant-policy, AI-disabled and migration-policy
+regressions passed. Standalone TypeScript, full ESLint plus explicit `proxy.ts`
+lint, and the production build passed. The build retains Proxy, both dynamic chat
+routes, auth and inbox. All 45 local auth/guest-disabled HTTP checks and 22
+guest-only checks passed. Integration settings were emptied for build/server
+subprocesses; storage and provider behavior in enabled tests used inert fixtures.
+The candidate is ready for one separately authorized controlled production
+verification, not production messaging acceptance. No live provider operation,
+production request, database/Redis write, deployment, environment change, commit
+or push occurred during this implementation.
+
+## Scoped ingress deletion candidate — 2026-11-20
+
+Local `vercel.json` now deletes only standard `Forwarded` on the exact acceptance
+workspace page and `/session`, `/start`, `/messages` paths (optional trailing slash,
+all methods). It sets no replacement, destination, status, response header or
+environment value. `continue: true` preserves framework routing; queries and
+request bodies remain intact. Other workspace paths, auth and inbox are untouched.
+
+The [official transform specification](https://vercel.com/docs/project-configuration/vercel-json#routes)
+supports request-header deletion at the edge. The
+[published routing merge implementation](https://github.com/vercel/vercel/blob/main/packages/routing-utils/src/merge.ts)
+keeps user rules alongside generated framework routing. This repository has no
+other deployment config, custom rewrites or basePath; Next's existing proxy does
+not recreate Forwarded. No filesystem handler or replacement catch-all is added.
+
+This supersedes the earlier local-preparation blocker below for a controlled
+verification candidate, not for production messaging acceptance. The ingress
+boundary discards untrusted metadata; the app never authenticates or consumes it.
+The shared gate still rejects any surviving/reinserted Forwarded. Canonical
+Host/HTTPS/proxy authority, request origin/CSRF, default-off flags, UUID/slug and
+tenant/token checks are unchanged. No app-side deletion or trust marker is added.
+
+Offline tests model the documented deletion against the actual page, HTTP route
+and protocol guards; they do not run Vercel's edge. Next build alone cannot prove
+deployed route merging or absence of downstream reinsertion. A separately
+authorized deployment must inspect its effective routing output and correlate a
+safe page GET with the fixed server diagnostics. Stop on route loss, a surviving
+Forwarded denial, or any new failure stage; do not loosen the gate. Verify other
+workspace denial and existing auth routing with safe checks. Guest operations
+that could touch Redis or issue tokens remain outside that verification scope.
+
+Rollback is a separately authorized return to the previously verified deployment;
+retain the app rejection and workspace restrictions. No deployment, provider
+configuration, production request or messaging write occurred for this candidate.
+
+Candidate validation: 53 actual gate/page/route/factory tests (including three
+ingress regressions), the 47-test production guest suite and existing focused
+auth/Google/UI/polling/security regressions passed. TypeScript, full ESLint and
+production build passed. Next's generated manifests retain both dynamic chat
+routes, auth callback and inbox; this is not a Vercel edge integration test.
+The 45 local auth/guest-disabled HTTP checks and 22 bounded local guest-disabled
+checks also passed with integration settings emptied.
+The exact used `$schema`/`routes` sections validate against the downloaded public
+schema (SHA256 `538ba2f0288be4c9392b23ae38a251bbd5711447125dfa9ffbc848d6ef0bd92d`).
+Full-schema compilation with the installed Ajv encounters unrelated experimental
+trigger schema-dialect errors; no validator dependency or provider schema was
+changed. The used sections were checked separately, with no validation errors.
+
+## Forwarded provenance blocker — 2026-11-20
+
+The diagnostic build `dpl_8Bkr5C5Pm1UPhvGjCaQMy8eNgeZz` is READY with the
+single-workspace activation settings present. Its one approved page GET returned
+404 and emitted `FORWARDED_HEADER_DENIED`, correlated by deployment, route, method
+and request window. This supersedes older statements below that no activation or
+deployment has occurred. Customer messaging is still functionally unverified.
+
+No acceptance behavior changed in this follow-up: `productionGuestHeaders` still
+rejects standard `Forwarded`, including syntactically valid canonical values.
+The explicit requirement to authenticate its provenance cannot currently be
+satisfied. Comparing it with Host/X-Forwarded-Host/X-Forwarded-Proto only proves
+consistency. A caller can supply matching values and fake Vercel marker headers.
+
+[Vercel request-header documentation](https://vercel.com/docs/headers/request-headers)
+describes Host and X-Forwarded-Host/Proto and explicitly documents an overwrite
+guarantee for X-Forwarded-For. It does not establish a corresponding guarantee
+for standard Forwarded. Its x-vercel-signature example authenticates a webhook or
+drain's raw body, not browser-request forwarding headers. Neither that header's
+presence, x-vercel-id, x-vercel-deployment-url, an undocumented proxy signature nor
+VERCEL_ENV authenticates the contents of a supplied Forwarded header.
+
+The residual existing assumption is that canonical Host and, when present,
+X-Forwarded-Host/Proto are delivered through the intended Vercel deployment;
+preview/system-env restrictions, exact origin and workspace checks remain in
+force. This follow-up does not expand that assumption to standard Forwarded.
+
+Before implementing an accepting parser, establish provider-supported ingress
+normalization that discards caller-supplied Forwarded and emits exactly one
+authoritative value, or authenticated metadata that binds its exact contents to
+the request. The guarantee must cover page and direct API routes and all ingress
+paths; a freely spoofable "trusted" marker or app opt-in is insufficient. The
+current evidence does not identify such a configured mechanism. Obtain provider
+confirmation of its supported configuration and ordering before authorizing any
+platform change. Do not claim that merely removing a header at an unspecified
+proxy stage prevents its later reinsertion.
+
+An alternative that needs no accepting parser is provider-supported removal at
+the final trusted ingress boundary, so Forwarded is absent when the shared gate
+runs while canonical Host/X-Forwarded-Host/Proto remain intact. Its availability,
+ordering and coverage have not been established here; it is a configuration
+requirement to verify, not an instruction to add an untested transform rule.
+
+After that trust boundary is proven, the smallest intended code change is a
+bounded, strict single-element Forwarded validator: require canonical host and
+HTTPS proto, validate permitted syntax, reject duplicate parameters/header lists,
+malformed/unknown forms and conflicting authority/protocol, and independently
+check the existing canonical deployment headers. It must run in the shared gate
+used by page, runtime helper, HTTP route and protocol factory. No such accepting
+path, new credential, trust flag, proxy or configuration is introduced here.
+
+Focused offline regressions cover canonical deployment headers without Forwarded,
+canonical-but-unauthenticated Forwarded, quoted forms, malformed/incomplete values,
+duplicates, comma-separated chains, conflicts, spoofed markers/signatures, page
+denial and direct route/factory bypass attempts before database/Redis access.
+Deployment remains BLOCKED on provenance; no release commit or deployment is
+authorized by this offline follow-up.
+
+Offline validation passed: production guest/security and actual page/route/factory
+gate suites (including the two new provenance regressions), local-demo policy,
+grant-policy, guest UI/polling, auth/Google, AI-disabled policy and migration-policy
+regressions; standalone TypeScript, full ESLint and production build; 45 local
+auth/guest-disabled HTTP checks and 22 bounded local guest-disabled checks. All
+integration settings were emptied in build/server subprocesses. No live provider,
+production data or configuration operation was performed. Existing temporary
+diagnostic changes remain uncommitted and are preserved separately from this work.
+
 ## Local release and bounded-test capacity sign-off (2026-11-20)
 
 The user verified fresh Upstash Console screenshots on November 20, 2026 for the

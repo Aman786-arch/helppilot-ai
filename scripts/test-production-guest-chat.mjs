@@ -41,7 +41,9 @@ function redis(){
  };
  return{transport,entries,commands,tick:ms=>{time+=ms;},fail:value=>{failure=value;}};
 }
-const request=(operation,{token,body={},method='POST',origin=config.baseURL,site='same-origin',slug='helppilot-acceptance-test-20261120',query=''}={})=>new Request(`${config.baseURL}/chat/${slug}/${operation}${query}`,{method,headers:{Host:new URL(config.baseURL).host,Origin:origin,'Sec-Fetch-Site':site,...(token?{Cookie:`__Secure-hp_guest_${slug}=${token}`}:{ }),'Content-Type':'application/json'},...(method==='GET'?{}:{body:JSON.stringify(body)})});
+// Every production protocol regression runs with externally supplied conflicting
+// Forwarded metadata, without applying Proxy or the Vercel deletion transform.
+const request=(operation,{token,body={},method='POST',origin=config.baseURL,site='same-origin',slug='helppilot-acceptance-test-20261120',query=''}={})=>new Request(`${config.baseURL}/chat/${slug}/${operation}${query}`,{method,headers:{Host:new URL(config.baseURL).host,'X-Forwarded-Host':new URL(config.baseURL).host,'X-Forwarded-Proto':'https',Forwarded:'host=attacker.invalid;proto=http',Origin:origin,'Sec-Fetch-Site':site,...(token?{Cookie:`__Secure-hp_guest_${slug}=${token}`}:{ }),'Content-Type':'application/json'},...(method==='GET'?{}:{body:JSON.stringify(body)})});
 function setup(){const r=redis(),controls=createSharedGuestControls(config,r.transport),f=fixture(controls);f.state().workspaces[0].id=approved.id;f.state().workspaces[0].slug=approved.slug;return{r,controls,f,protocol:createProductionGuestProtocol(f.db,config,r.transport,f.now,enabledEnv)};}
 async function begin(s){const response=await s.protocol(request('session'),'helppilot-acceptance-test-20261120','session');assert.equal(response.status,200);const cookie=response.headers.get('set-cookie');assert.match(cookie,/^__Secure-hp_guest_helppilot-acceptance-test-20261120=/);const token=cookie.split(';')[0].split('=')[1];return{token,cookie};}
 
@@ -87,6 +89,22 @@ test('same-origin/CSRF/query/cookie failures reject before service mutations and
 
 test('async unknown nonce is denied, including well-shaped attacker-chosen credentials',async()=>{
  const s=setup();await assert.rejects(s.f.service.start('helppilot-acceptance-test-20261120',security.issueGuestToken(),s.f.startData()),security.GuestDenied);assert.equal(s.f.state().customers.length,0);assert.equal(s.f.state().messages.length,0);
+});
+
+test('public bootstrap reveals no conversation; pending and unknown credentials cannot read or reply',async()=>{
+ const s=setup(),active=await begin(s),body=s.f.startData();
+ assert.equal((await s.protocol(request('start',{token:active.token,body}),approved.slug,'start')).status,200);
+ for(const token of [undefined,security.issueGuestToken()]){
+  const bootstrap=await s.protocol(request('session',{token}),approved.slug,'session');assert.equal(bootstrap.status,200);
+  assert.deepEqual(await bootstrap.json(),{ready:true,resumed:false});
+  const pending=bootstrap.headers.get('set-cookie').split(';')[0].split('=')[1];assert.notEqual(pending,active.token);
+  for(const credential of [token,pending])for(const method of ['GET','POST']){
+   const denied=await s.protocol(request('messages',{token:credential,method,body:{content:'Denied',requestId:crypto.randomUUID()}}),approved.slug,'messages');
+   assert.equal(denied.status,403);assert.equal(denied.headers.get('set-cookie'),null);
+  }
+ }
+ assert.equal(s.f.state().customers.length,1);assert.equal(s.f.state().conversations.length,1);assert.equal(s.f.state().messages.length,1);assert.equal(s.f.state().grants.length,1);
+ const resumed=await s.protocol(request('session',{token:active.token}),approved.slug,'session');assert.deepEqual(await resumed.json(),{ready:true,resumed:true});
 });
 
 test('parallel start, lost-response retry and persisted replay are idempotent across shared nonce cleanup/expiry',async()=>{

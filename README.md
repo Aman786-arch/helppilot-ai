@@ -1,112 +1,256 @@
-# HelpPilot AI — Demo and Phase 2A backend foundation
+# HelpPilot AI
 
-For the current public showcase scope, deployment commands and production safety
-boundaries, see [Public showcase deployment](docs/public-showcase-deployment.md).
-For the new opt-in verified account/workspace implementation, see
-[Production authentication Phase 1](docs/production-auth-phase-1.md).
-Historical phase notes below do not enable hosted authentication or messaging.
-The current production auth implementation is Google-only, with signed verified-email
-checks and account linking disabled. Email/password remains local-only. Exact Google
-Cloud setup and offline test results are in the production-auth guide above; no
-hosted configuration or deployment is included in this implementation.
+### AI-Powered Customer Support Workspace
 
-A customer support product built in the existing Next.js App Router project. The redesigned frontend and six fictional fixtures remain unchanged. Phase 2A adds an offline PostgreSQL/Prisma foundation; the interactive demo still uses React memory only and needs no database URL. CommerceHub and GateFlow are outside this work.
+A full-stack customer support application that combines a shared agent inbox, two-way customer messaging, multi-tenant workspaces, and AI-assisted reply drafting.
 
-## Phase 2A: offline backend foundation
+Built with **Next.js, TypeScript, PostgreSQL, Prisma, Better Auth, Upstash Redis, and Google Gemini**.
 
-See [docs/backend-architecture.md](docs/backend-architecture.md) for the nine models, ER diagram, tenant constraints, server authorization policy, retention decisions, authentication plan, future API contracts, security test matrix, and migration rollout checklist.
+**[Live Application](https://helppilot-ai-showcase.vercel.app)** · **[Interactive Demo](https://helppilot-ai-showcase.vercel.app/demo/inbox)**
 
-Prisma/client/adapter are pinned to 7.10.1 and Better Auth to 1.7.25. Better Auth is installed for actual schema compatibility verification; no auth instance, login route, session, or real messaging is enabled. Server authorization fails closed until Phase 2C. Composite foreign keys prevent cross-tenant relationships. The initial migration is **unapplied** at `prisma/migrations/20261118000000_initial_foundation/migration.sql`.
+---
 
-```sh
-npm.cmd run db:validate
-npm.cmd run db:generate
-npm.cmd run db:diff:offline
-npm.cmd run test:backend
+## Overview
+
+HelpPilot AI explores how modern customer support teams can manage customer conversations and use generative AI without removing human control from the reply process.
+
+Customers can submit messages through a workspace-specific chat interface. Authenticated agents can review conversations, manage their status, reply to customers, and request AI-generated suggestions.
+
+AI suggestions are editable drafts, not automatically delivered messages. An agent must explicitly choose to use a suggestion and send the final reply.
+
+The project includes both a fictional interactive demo and an authenticated, database-backed application.
+
+## Features
+
+### Customer Support Inbox
+
+- View and manage customer conversations within a workspace.
+- Read conversation history and customer information.
+- Create conversations and manage customer records.
+- Send agent replies and update conversation status.
+- Access conversations through workspace-scoped authorization.
+
+### Two-Way Customer Messaging
+
+- Customer-facing chat interface with conversation history.
+- Customer messages persist in PostgreSQL.
+- Authenticated agents can read and respond.
+- Customers can retrieve agent replies through the existing chat session.
+- Credential, origin and workspace-boundary checks protect customer messaging.
+
+### Gemini AI Reply Assistant
+
+- Generate contextual reply suggestions from recent conversation messages.
+- Review and edit generated drafts before sending.
+- Preserve human approval over final messages.
+- Apply bounded context, output validation and request timeouts.
+- Revalidate access and conversation context after generation.
+- Apply production usage limits using Upstash Redis.
+
+Production AI suggestions are currently restricted to the designated acceptance-test workspace.
+
+### Authentication and Workspaces
+
+- Google OAuth for production authentication.
+- Verified-email checks.
+- Workspace-specific customer and conversation access.
+- Server-side authorization and membership checks.
+- Database-backed application state.
+
+### Interactive Demo
+
+A separate demo environment provides an accessible overview of the product without requiring access to a live workspace.
+
+- Fictional support conversations.
+- Search and status filters.
+- Editable sample replies.
+- Responsive inbox and conversation views.
+- Keyboard and reduced-motion support.
+
+The `/demo` experience uses local React state and prewritten sample suggestions. It does not generate live AI responses or persist demo messages to the production database.
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js App Router, React, TypeScript |
+| Styling | CSS, Geist typography |
+| Backend | Next.js Server Actions and server-side services |
+| Database | PostgreSQL hosted on Neon |
+| ORM | Prisma 7 |
+| Authentication | Better Auth with Google OAuth |
+| AI | Google Gemini API |
+| Rate limiting | Upstash Redis |
+| Deployment | Vercel |
+| Testing | Node.js tests, TypeScript, ESLint and browser verification |
+
+## Architecture
+
+```text
+                  Customer Browser
+                         |
+                         v
+                Customer Chat Routes
+                         |
+                         v
+                  Support Services
+                         |
+                         v
+                  Neon PostgreSQL
+                      (Prisma)
+
+
+                   Agent Browser
+                         |
+                         v
+                  Next.js App Router
+                         |
+                  Better Auth
+                         |
+                 Workspace Authorization
+                         |
+                  Agent Inbox / Actions
+                    /           \
+                   v             v
+             Support Services   Reply Assistant
+                   |             /          \
+                   v            v            v
+             Neon PostgreSQL  Upstash Redis  Gemini API
 ```
 
-These commands use an allowlisted offline helper and a reserved nonfunctional URL. They validate/generate files, never apply SQL or contact PostgreSQL. No migration/apply/reset/push scripts exist. Generate the ignored Prisma client after installing dependencies and before standalone TypeScript verification; production builds also generate it automatically. `.env.example` contains no credentials. CLI configuration does not auto-load environment files. No database connection is needed to render the app.
+### AI Reply Workflow
 
-## Run and verify
+1. An authenticated agent opens an eligible conversation.
+2. The agent requests an AI reply suggestion.
+3. The server verifies permissions and usage limits.
+4. Bounded conversation context is sent to Gemini.
+5. The generated suggestion is validated.
+6. Session, access and conversation context are rechecked.
+7. The agent reviews or edits the draft.
+8. The agent explicitly sends the reply.
 
-```sh
-npm.cmd run dev
-npm.cmd run db:generate
-npm.cmd run lint
-npx.cmd tsc --noEmit
-npm.cmd run build
-npm.cmd run test:browser
+Generating an AI suggestion does not send a customer message.
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js and npm
+- A PostgreSQL database for backend development
+- Required application environment variables
+- Google OAuth credentials for the authenticated flow
+- Gemini API credentials for AI-assisted suggestions
+- Upstash Redis configuration for production AI admission
+
+### Installation
+
+```bash
+git clone <your-repository-url>
+cd helppilot-ai
+npm install
 ```
 
-Run TypeScript verification and the production build sequentially: the build regenerates `.next/types`. Run browser verification after building. It uses installed Chrome/Edge through Node's built-in WebSocket, starts an isolated local production server, and writes screenshots and results under ignored `artifacts/`. `CHROME_PATH` can point to a different installed Chromium executable. No browser testing package is installed.
+Copy `.env.example` to `.env.local` and configure the services needed for your intended development workflow.
 
-## UX changes
+Do not commit API keys, authentication secrets, database credentials or other private environment values.
 
-The original workspace simultaneously displayed navigation, a narrow conversation list, a message thread, customer details, several metadata rows, and repeated demo notices. Small text and repeated containers made every region compete. The 2,493-line shared stylesheet mixed marketing, workspace, and responsive rules.
+### Generate Prisma Client
 
-The inbox now has one purpose: discover a conversation. A dedicated conversation page has one purpose: read and reply. Customer information lives in an explicitly requested modal drawer. There is one restrained workspace-level demo notice. Coming-soon workspace areas are labeled and have no fake links.
+```bash
+npm run db:generate
+```
 
-## Routes and state
+### Start Development Server
 
-- `/`: animated marketing page.
-- `/demo/inbox`: searchable list with Open, Resolved, and All filters.
-- `/demo/inbox/[id]`: focused conversation screen; supports direct URLs.
-- Invalid conversation IDs return a 404 with a useful Back to Inbox link.
+```bash
+npm run dev
+```
 
-`DemoProvider` lives in persistent `app/demo/layout.tsx`. It owns conversations, drafts by conversation ID, query, filter, last-opened conversation, and screen-reader announcements. Next.js client-side navigation between inbox and conversation routes, including browser Back/Forward, preserves that state. Refreshing or leaving the demo layout resets it. There is no localStorage, database, messaging backend, or AI service.
+Open:
 
-Preserved functionality: six fictional conversations; customer/message search; Open/Resolved/All filters; independent drafts; editable prewritten sample suggestions; send local replies; Ctrl/Cmd+Enter; resolve/reopen; customer details; reset; focus and empty states. Reply text is limited to 5,000 characters and whitespace-only replies are disabled.
+`http://localhost:3000`
 
-The customer drawer uses native `<dialog>` for modal focus containment, background inertness, and Escape behavior. Closing restores focus to its trigger. Secondary metadata and priority never permanently occupy the thread.
+The interactive demo can be explored separately at `/demo/inbox`.
 
-## Visual system and motion
+Database provisioning and authentication configuration must be completed before testing the authenticated application. See the documentation in `docs/` for setup requirements and environment-specific restrictions.
 
-- Navy `#102333`, primary teal `#087F75`, activity teal `#0E9F91`, mint `#B9F4E3`, coral `#FF876D`, cloud `#F7F9FC`.
-- Locally bundled variable Geist and Geist Mono. Large editorial marketing headings and a restrained, readable workspace scale.
-- Shared spacing, radius, border, shadow, button, field, icon, avatar, status, and focus primitives in `app/globals.css`.
-- Marketing composition and animations in `app/landing.css`; workspace layouts and drawer in `app/demo/workspace.css`.
-- Staggered CSS hero entrance; soft moving radial glow; floating customer/AI product illustration and context badges; subtle activity dots; button and card hover transitions.
-- IntersectionObserver reveals only hide below-viewport sections after JavaScript activates them. Server-rendered content is visible without JavaScript. Reduced-motion preferences disable animations and transitions and reveal all content, including if the preference changes while viewing the page.
+## Verification
 
-The landing story explains the product, illustrates a customer question → sample AI suggestion → human review, demonstrates the working inbox, identifies roadmap capabilities, explains the three-step workflow, and ends with a demo CTA. Knowledge base, collaboration, and analytics are explicitly planned; no unimplemented feature is presented as a live service.
+The project includes checks for application logic, authorization, AI behavior and the user interface.
 
-## Verification and limits
+Common verification commands:
 
-Production build, lint, standalone TypeScript, and the browser scenario suite are run during implementation. The final response records their actual final results. Browser checks cover desktop (1440px), tablet (820px), mobile (390px), narrow mobile (320px), keyboard shortcuts, reduced motion, direct/invalid URLs, browser history, persistent route state, replies, statuses, drawers, and mobile navigation. Screenshots are local QA artifacts, not deployed pages.
+```bash
+npx tsc --noEmit
+npm run lint
+npm run build
+npm run test:backend
+npm run test:browser
+```
 
-Only Chromium is automated. Emulated viewport tests do not replace real-device, assistive-technology, or cross-browser testing. Suggestions and their product instructions are fictional prewritten examples. No claims of live AI generation, actual message delivery, or permanent storage are made. Authentication, payments, storage, Docker, and deployment remain out of scope.
+Some tests require generated Prisma artifacts or additional local setup. See the corresponding scripts and documentation.
 
-Phase 2A adds the pinned database/auth dependencies listed in `package.json`; the framework versions remain unchanged. The updated production-only npm audit reports zero vulnerabilities. The earlier full audit on November 18, 2026 reported 14 development-tooling entries caused by [one picomatch ReDoS advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf); that historical result is not a new full-tree audit. No force fixes or breaking upgrades were applied.
+Production AI readiness testing has covered provider configuration, workspace restrictions, access validation, rate limits, response handling and draft-only behavior.
 
-## Historical Phase 1 redesign file inventory
+The Gemini integration has also completed a successful local API smoke test and an authenticated production draft-generation test.
 
-Updated:
+## Security and Design Decisions
 
-- `app/globals.css`
-- `app/page.tsx`
-- `components/icon.tsx`
-- `components/product-preview.tsx`
-- `components/inbox/inbox.tsx`
-- `components/inbox/conversation-list.tsx`
-- `components/inbox/conversation-thread.tsx`
-- `components/inbox/customer-details.tsx`
-- `scripts/verify-demo.mjs`
-- `README.md`
+**Tenant isolation:** Workspace-scoped service access and relational constraints help prevent cross-workspace data access.
 
-Added:
+**Server-side authorization:** Authentication and membership checks are performed on the server, rather than trusting client-side UI state.
 
-- `app/landing.css`
-- `app/icon.svg`
-- `app/demo/layout.tsx`
-- `app/demo/workspace.css`
-- `app/demo/inbox/[id]/page.tsx`
-- `app/demo/inbox/not-found.tsx`
-- `components/landing/landing-navigation.tsx`
-- `components/landing/scroll-reveal.tsx`
-- `components/inbox/demo-provider.tsx`
-- `components/inbox/workspace-shell.tsx`
-- `components/inbox/conversation-view.tsx`
-- `components/inbox/reply-composer.tsx`
-- `scripts/browser-session.mjs`
+**Human-controlled AI:** Gemini generates suggestions only. Agents review and explicitly send messages.
 
-During the historical Phase 1 redesign, no package dependency versions, demo fixtures, font files, or deployment configuration were changed. The Phase 2A source inventory is in `docs/backend-architecture.md`.
+**Usage controls:** Production AI requests use Upstash-backed admission limits and fail closed when usage admission cannot be confirmed.
+
+**Limited AI context:** Only bounded conversation context is provided to the model.
+
+**Secret handling:** API credentials remain server-side and are not exposed through public environment variables.
+
+**Controlled deployment:** Production AI is opt-in and currently scoped to an acceptance-test workspace.
+
+These protections reduce risk but do not constitute a claim of a completed independent security audit.
+
+## Current Limitations
+
+- AI suggestions in production are restricted to the acceptance-test workspace.
+- Email notifications are not integrated.
+- AI-generated replies require explicit agent approval.
+- The public interactive demo uses fictional data and client-side state.
+- Browser automation primarily targets Chromium; real-device and cross-browser coverage remains limited.
+- Knowledge base, advanced analytics and broader team workflows are future enhancements.
+
+## Screenshots
+
+Add approved screenshots of the following interfaces:
+
+- Landing page
+- Authenticated agent inbox
+- Customer chat interface
+- Gemini AI draft suggestion
+
+Use synthetic customer information and redact personal data, session credentials and API keys.
+
+## Documentation
+
+Detailed implementation and historical development notes are maintained separately:
+
+- [Backend architecture](docs/backend-architecture.md)
+- [Public showcase deployment](docs/public-showcase-deployment.md)
+- [Production authentication](docs/production-auth-phase-1.md)
+- [Production AI suggestions](docs/production-ai-suggestions.md)
+
+Historical documentation may describe earlier offline or demo-only phases. Those limitations should not be interpreted as the current scope of the deployed application.
+
+## Project Status
+
+**Core MVP deployed and verified.**
+
+The production application supports authenticated workspace access, persistent customer messaging, agent replies and controlled Gemini-assisted draft generation.
+
+The next phase focuses on documentation, portfolio presentation, broader testing and future product enhancements.
+
+---
+
+Built as a full-stack engineering and AI integration portfolio project.

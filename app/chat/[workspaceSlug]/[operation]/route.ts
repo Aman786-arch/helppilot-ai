@@ -1,8 +1,10 @@
 import { disabledGuestResponse, guestChatEnabled, productionGuestPolicy, productionGuestRequest } from "@/lib/server/guest-chat/gate";
 import { localDemoRequest } from "@/lib/server/local-demo-policy";
+import { guestEntryDiagnostic } from "@/lib/server/guest-chat/proxy-diagnostics";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 async function handle(request: Request, context: { params: Promise<{ workspaceSlug: string; operation: string }> }) {
+  guestEntryDiagnostic(new URL(request.url).pathname, request.headers);
   if (!guestChatEnabled()) return disabledGuestResponse();
   const production = !!productionGuestPolicy();
   if (!production && !localDemoRequest(request.headers)) return disabledGuestResponse();
@@ -24,8 +26,12 @@ async function handle(request: Request, context: { params: Promise<{ workspaceSl
 }
 export const GET = handle;
 export const POST = handle;
-export const PUT = disabledGuestResponse;
-export const PATCH = disabledGuestResponse;
-export const DELETE = disabledGuestResponse;
-export const OPTIONS = disabledGuestResponse;
-export const HEAD = disabledGuestResponse;
+function disabled(request: Request) {
+  guestEntryDiagnostic(new URL(request.url).pathname, request.headers);
+  return disabledGuestResponse();
+}
+export const PUT = disabled;
+export const PATCH = disabled;
+export const DELETE = disabled;
+export const OPTIONS = disabled;
+export const HEAD = disabled;

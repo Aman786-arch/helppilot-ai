@@ -1,8 +1,8 @@
 type PollingEnvironment = {
   visible: () => boolean;
   subscribe: (listener: () => void) => () => void;
-  setTimer: typeof setTimeout;
-  clearTimer: typeof clearTimeout;
+  setTimer: (callback: () => void, delay: number) => number;
+  clearTimer: (timer: number) => void;
 };
 
 /** One request/timer at a time; hidden tabs schedule nothing. No immediate retries. */
@@ -13,12 +13,13 @@ export function startGuestPolling(
   environment: PollingEnvironment = {
     visible: () => document.visibilityState === "visible",
     subscribe: listener => { document.addEventListener("visibilitychange", listener); return () => document.removeEventListener("visibilitychange", listener); },
-    setTimer: setTimeout, clearTimer: clearTimeout,
+    setTimer: (callback, delay) => window.setTimeout(callback, delay),
+    clearTimer: timer => window.clearTimeout(timer),
   },
 ) {
   const controller = new AbortController();
   let disposed = false, running = false, stopped = false, failures = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | undefined;
   function clear() { if (timer !== undefined) { environment.clearTimer(timer); timer = undefined; } }
   function schedule() {
     clear();

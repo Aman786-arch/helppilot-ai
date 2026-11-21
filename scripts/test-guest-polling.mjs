@@ -42,3 +42,12 @@ test('success resets backoff and hidden initial state waits for visibility',asyn
 test('authorization/rate-limit errors pause immediately, with no visibility-triggered retry',async()=>{
  for(const status of [401,403,429]){const c=clock();let calls=0,paused=0;const stop=startGuestPolling(async()=>{calls++;throw{status};},()=>{paused++;},e=>[401,403,429].includes(e.status),c.environment);await c.advance(30000);assert.equal(paused,1);assert.equal(c.timers.size,0);await c.visibility(false);await c.visibility(true);assert.equal(calls,1);stop();}
 });
+
+test('default browser timers and document listeners keep their native receivers',()=>{
+ const c=clock(),previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window'),previousDocument=Object.getOwnPropertyDescriptor(globalThis,'document');let listener;
+ const browser={setTimeout(callback,delay){assert.equal(this,browser,'setTimeout requires Window');return c.environment.setTimer(callback,delay);},clearTimeout(timer){assert.equal(this,browser,'clearTimeout requires Window');c.environment.clearTimer(timer);}};
+ const document={visibilityState:'visible',addEventListener(type,callback){assert.equal(this,document);assert.equal(type,'visibilitychange');listener=callback;},removeEventListener(type,callback){assert.equal(this,document);assert.equal(type,'visibilitychange');assert.equal(callback,listener);listener=undefined;}};
+ Object.defineProperty(globalThis,'window',{value:browser,configurable:true});Object.defineProperty(globalThis,'document',{value:document,configurable:true});
+ try{const stop=startGuestPolling(async()=>{},()=>{},()=>false);assert.equal(c.delay(),30000);assert.equal(typeof listener,'function');stop();assert.equal(c.timers.size,0);assert.equal(listener,undefined);}
+ finally{if(previousWindow)Object.defineProperty(globalThis,'window',previousWindow);else delete globalThis.window;if(previousDocument)Object.defineProperty(globalThis,'document',previousDocument);else delete globalThis.document;}
+});

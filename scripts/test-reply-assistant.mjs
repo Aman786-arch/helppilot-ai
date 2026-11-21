@@ -5,7 +5,7 @@ import {dirname,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import ts from "typescript";
 const output=resolve("artifacts/reply-assistant-tests");
-for(const file of ["lib/server/auth/policy.ts","lib/server/reply-assistant/execution.ts","lib/server/reply-assistant/provider.ts","lib/server/reply-assistant/service.ts"]){
+for(const file of ["lib/server/auth/policy.ts","lib/server/auth/request-policy.ts","lib/server/reply-assistant/execution.ts","lib/server/reply-assistant/provider.ts","lib/server/reply-assistant/service.ts","lib/server/reply-assistant/shared-limit.ts"]){
  const destination=resolve(output,file.replace(/\.ts$/,".mjs"));mkdirSync(dirname(destination),{recursive:true});
  writeFileSync(destination,ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/(from\s*["'])(\.[^"']+)(["'])/g,"$1$2.mjs$3"));
 }

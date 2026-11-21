@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const output = resolve("artifacts/guest-chat-tests");
-for (const file of ["lib/server/local-demo-policy.ts", "lib/support-validation.ts", "lib/server/auth/policy.ts", "lib/server/support/cursor.ts", ...["security", "service", "protocol", "gate", "shared-controls", "production"].map(name => `lib/server/guest-chat/${name}.ts`), "app/chat/[workspaceSlug]/[operation]/route.ts"]) {
+for (const file of ["lib/server/local-demo-policy.ts", "lib/support-validation.ts", "lib/server/auth/policy.ts", "lib/server/support/cursor.ts", ...["security", "service", "protocol", "gate", "shared-controls", "production", "diagnostics", "proxy-diagnostics"].map(name => `lib/server/guest-chat/${name}.ts`), "app/chat/[workspaceSlug]/[operation]/route.ts"]) {
   const destination = resolve(output, file.replace(/\.ts$/, ".mjs")); mkdirSync(dirname(destination), { recursive: true });
   const compiled = ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   writeFileSync(destination, compiled.replace(/(from\s*["'])@\/([^"']+)(["'])/g, (_, a, name, b) => `${a}${pathToFileURL(resolve(output, name + ".mjs")).href}${b}`).replace(/(from\s*["'])(\.[^"']+)(["'])/g, "$1$2.mjs$3"));

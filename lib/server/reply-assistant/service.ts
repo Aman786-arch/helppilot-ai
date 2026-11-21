@@ -1,7 +1,7 @@
 import "server-only";
 import { isUuid, AccessDeniedError } from "../auth/policy";
 import type { ReplyContext, ReplySuggestion } from "../../reply-assistant";
-import { AI_UNAVAILABLE, ReplyProviderError, type ReplyProvider } from "./provider";
+import { AI_UNAVAILABLE, ReplyProviderError, replyWorkspaceAllowed, requiresSharedSuggestionBudget, type ReplyProvider } from "./provider";
 import { suggestionExecution, SuggestionDeadlineError, type SuggestionExecution } from "./execution";
 class SuggestionLimited extends Error {}
 export function createSuggestionLimiter(now = Date.now) {
@@ -36,6 +36,8 @@ export function createReplyAssistant(dependencies: {
   loadContext: (workspace: string, conversation: string) => Promise<ReplyContext>;
   provider: ReplyProvider | null;
   limiter: ReturnType<typeof createSuggestionLimiter>;
+  beforeProvider?: (actor: string, workspace: string) => Promise<boolean>;
+  environment?: Record<string, string | undefined>;
 }) {
   return { async suggest(workspace: string, conversation: string, execution?: SuggestionExecution): Promise<ReplySuggestion> {
     const clock = execution ?? suggestionExecution();
@@ -44,10 +46,17 @@ export function createReplyAssistant(dependencies: {
     try {
       if (typeof workspace !== "string" || typeof conversation !== "string" || !isUuid(workspace) || !isUuid(conversation)) throw new AccessDeniedError();
       const actor = await clock.run(() => dependencies.authenticate()); if (!actor || !isUuid(actor.id)) throw new AccessDeniedError();
+      if (!replyWorkspaceAllowed(workspace, dependencies.environment)) throw new AccessDeniedError();
       if (!dependencies.provider) return { error: AI_UNAVAILABLE };
       release = dependencies.limiter.reserve(actor.id, workspace);
       stage = "CONTEXT_READ";
       const context = boundedContext(await clock.run(() => dependencies.loadContext(workspace, conversation)));
+      // Context loading independently verifies active membership and conversation scope.
+      // A production request can never fall back to the process-local budget alone.
+      stage = "USAGE_CHECK";
+      if (dependencies.beforeProvider) {
+        if (!await clock.run(() => dependencies.beforeProvider!(actor.id, workspace))) throw new SuggestionLimited();
+      } else if (requiresSharedSuggestionBudget(dependencies.environment)) throw new SuggestionLimited();
       stage = "PROVIDER_REQUEST";
       clock.mark("PROVIDER_START", "STARTED");
       let draft: string;

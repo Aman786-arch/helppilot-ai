@@ -51,7 +51,8 @@ function httpCategory(status: number, code: unknown): Category {
   return status === 400 || status === 422 ? "REQUEST_REJECTED" : "HTTP_FAILURE";
 }
 export function replyProvider(env: Record<string, string | undefined> = process.env, transport: typeof fetch = fetch): ReplyProvider | null {
-  if (env.NODE_ENV === "production" || env.VERCEL_ENV) return null;
+  // Preserve the explicit opt-in; previews and standalone production stay disabled.
+  if (requiresSharedSuggestionBudget(env) && !productionAiEnabled(env)) return null;
   if (env.HELPPILOT_AI_PROVIDER === "gemini") return geminiReplyProvider(env, transport);
   const key = env.HELPPILOT_AI_API_KEY, model = env.HELPPILOT_AI_MODEL;
   if (env.HELPPILOT_AI_PROVIDER !== "openai" || !key || key.length < 20 || key.length > 512 || /\s/.test(key)
@@ -94,6 +95,18 @@ export function replyProvider(env: Record<string, string | undefined> = process.
     if (!draft.trim() || draft.length > 2000 || draft.includes(key) || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(draft)) throw new ReplyProviderError("INVALID_DRAFT", response.status);
     return draft;
   } };
+}
+
+export const PRODUCTION_AI_WORKSPACE = "4316267b-4bb0-43d5-9242-a9442171eb4e";
+export function requiresSharedSuggestionBudget(env: Record<string, string | undefined> = process.env) {
+  return env.NODE_ENV === "production" || Boolean(env.VERCEL_ENV);
+}
+function productionAiEnabled(env: Record<string, string | undefined>) {
+  return env.NODE_ENV === "production" && env.VERCEL_ENV === "production"
+    && env.HELPPILOT_PRODUCTION_AI === "enabled" && env.HELPPILOT_AI_PROVIDER === "gemini";
+}
+export function replyWorkspaceAllowed(workspace: string, env: Record<string, string | undefined> = process.env) {
+  return !requiresSharedSuggestionBudget(env) || productionAiEnabled(env) && workspace === PRODUCTION_AI_WORKSPACE;
 }
 
 /** Official Gemini generateContent REST adapter. Credentials stay in headers, never URLs. */

@@ -25,14 +25,29 @@ export function guestWorkspaceAllowed(slug: string, id?: string, env: GuestEnvir
 }
 export function productionGuestHeaders(headers: Pick<Headers, "get" | "has">) {
   const host = new URL(APPROVED_GUEST_WORKSPACE.origin).host;
-  return headers.get("host") === host && !headers.has("forwarded")
+  // Consistency checks, not credentials or proof of proxy provenance. Exact equality
+  // rejects lists, duplicates exposed as lists, ports, userinfo and malformed values.
+  // Forwarded is deliberately ignored, including conflicting/malformed contents.
+  // HTTPS ingress is Vercel's deployment contract; optional X-Forwarded-* fields
+  // can only deny access, never select the origin, workspace or cookie settings.
+  return headers.get("host") === host
     && (!headers.has("x-forwarded-host") || headers.get("x-forwarded-host") === host)
     && (!headers.has("x-forwarded-proto") || headers.get("x-forwarded-proto") === "https");
 }
+/** Shared page/API admission. Data authorization remains in the credential protocol.
+ * Pages receive Headers only; API adapters additionally check their framework URL.
+ * This policy never constructs a URL or expected origin from forwarding values.
+ */
+export function productionGuestAdmission(slug: string, headers: Pick<Headers, "get" | "has">, env: GuestEnvironment = process.env, requestURL?: string) {
+  if (!guestWorkspaceAllowed(slug, undefined, env) || !productionGuestHeaders(headers)) return false;
+  if (requestURL === undefined) return true;
+  try {
+    const url = new URL(requestURL);
+    return url.origin === APPROVED_GUEST_WORKSPACE.origin && !url.username && !url.password && !url.hash;
+  } catch { return false; }
+}
 export function productionGuestRequest(request: Request, slug: string, env: GuestEnvironment = process.env) {
-  const url = new URL(request.url);
-  return guestWorkspaceAllowed(slug, undefined, env) && url.origin === APPROVED_GUEST_WORKSPACE.origin
-    && !url.username && !url.password && !url.hash && productionGuestHeaders(request.headers);
+  return productionGuestAdmission(slug, request.headers, env, request.url);
 }
 /** No opt-in by default. Preview never inherits either production or local access. */
 export function guestChatEnabled(env: Record<string, string | undefined> = process.env): boolean {

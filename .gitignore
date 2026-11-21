@@ -52,3 +52,5 @@ next-env.d.ts
 
 # Regenerated offline; never imported into client components.
 /lib/server/generated/
+
+/scripts/local-gemini-smoke.mjs

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    {
+      "src": "^/chat/helppilot-acceptance-test-20261120(?:/(?:session|start|messages))?/?$",
+      "continue": true,
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "delete",
+          "target": { "key": "forwarded" }
+        }
+      ]
+    }
+  ]
+}
